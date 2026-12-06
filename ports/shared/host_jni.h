@@ -201,6 +201,10 @@ struct JavaVM
 			*env = nullptr;
 		return -1;
 	}
+	jint DetachCurrentThread()
+	{
+		return 0;
+	}
 };
 
 inline jstring host_jni_string(const char *s)
