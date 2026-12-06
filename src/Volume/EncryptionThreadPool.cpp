@@ -419,7 +419,7 @@ namespace VeraCrypt
 	}
 
 	volatile bool EncryptionThreadPool::ThreadPoolRunning = false;
-	volatile bool EncryptionThreadPool::StopPending = false;
+	std::atomic<bool> EncryptionThreadPool::StopPending (false);
 
 	size_t EncryptionThreadPool::ThreadCount;
 
