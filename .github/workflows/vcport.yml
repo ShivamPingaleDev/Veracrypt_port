@@ -73,6 +73,12 @@ jobs:
       - name: Build production and debug APKs
         working-directory: ports/android
         run: ./gradlew :app:assembleFossRelease :app:assembleFossDebug :app:assembleGithubRelease --no-daemon
+      - name: Check arm64 lib uses ARMv8 AES and SHA-256 instructions
+        run: |
+          export OBJDUMP="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
+          for apk in ports/android/app/build/outputs/apk/foss/release/*.apk ports/android/app/build/outputs/apk/github/release/*.apk; do
+            ports/scripts/check-arm-accel.sh --apk "$apk"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: vcport-production-apk
@@ -103,6 +109,11 @@ jobs:
           python3 run_verbose.py test_phases.Phase5IosTests test_quality.PimAndSessionContractTests -v
       - name: Build unsigned iPhone IPA
         run: ports/ios/build-unsigned-ipa.sh
+      - name: Check iPhone binary uses ARMv8 AES and SHA-256 instructions
+        run: |
+          for ipa in ports/ios/build/VCPort-*-unsigned-preview.ipa; do
+            ports/scripts/check-arm-accel.sh --ipa "$ipa"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: vcport-ipa

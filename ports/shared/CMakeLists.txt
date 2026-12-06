@@ -27,7 +27,6 @@ add_definitions(
 	-D_FILE_OFFSET_BITS=64
 	-D_LARGEFILE_SOURCE
 	-DARGON2_NO_THREADS
-	-DCRYPTOPP_DISABLE_X86ASM
 	-DTC_PORT_NO_TOKEN
 )
 if(ANDROID)
@@ -69,6 +68,15 @@ include_directories(
 )
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/upstream-sources.cmake")
+# CRYPTOPP_DISABLE_X86ASM also defines CRYPTOPP_DISABLE_ASM, which makes Sha2.c
+# compile out every optimized SHA-256 path, including the ARMv8 SHA-256 one.
+# Keep it off on arm64 (as upstream's src/Makefile does) so sha256_armv8.c is
+# actually used. Other uses of the macro are x86_64-only, so arm64 only gains
+# the SHA-256 hardware path. x86 and x86_64 slices still need it: the NDK and
+# host CI never assemble upstream's x86 .asm files.
+if(NOT _vc_arm64)
+	add_definitions(-DCRYPTOPP_DISABLE_X86ASM)
+endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/overlay.cmake")
 
 add_library(vc_mobile STATIC

@@ -67,6 +67,12 @@ static std::mutex gWorkerMu;
 static int gWorkerBusy = 0;
 static int gLiveVolumes = 0;
 
+/* CRYPTOPP_DISABLE_X86ASM implies CRYPTOPP_DISABLE_ASM, which compiles out
+ * Sha2.c's ARMv8 SHA-256 path. Fail the build rather than ship it slow. */
+#if CRYPTOPP_BOOL_ARMV8 && defined (CRYPTOPP_DISABLE_ASM)
+#error "CRYPTOPP_DISABLE_ASM is set on arm64: ARMv8 SHA-256 would be compiled out (see ports/shared/CMakeLists.txt)"
+#endif
+
 static void cpu_features_once (void)
 {
 	static int done = 0;
@@ -74,8 +80,10 @@ static void cpu_features_once (void)
 		return;
 	done = 1;
 	/* Probe AES/SHA crypto extensions before any volume work. CipherAES
-	 * caches HasAESNI() on first use; without this, arm64 stays on table AES
-	 * even though Aes_hw_armv8.c is linked. HMAC-SHA-512 is unchanged. */
+	 * caches HasAESNI() on first use, and Sha2.c picks its SHA-256 compress
+	 * function on first use; without this, arm64 stays on table AES and
+	 * portable SHA-256 even though Aes_hw_armv8.c / sha256_armv8.c are linked.
+	 * SHA-512 has no ARM hardware path upstream yet. */
 #if CRYPTOPP_BOOL_ARMV8
 	DetectArmFeatures ();
 #elif defined (CRYPTOPP_CPUID_AVAILABLE)
