@@ -17,6 +17,14 @@ struct MountedVolume: Identifiable {
     var entries: [VaultEntry]
     var truncated: Bool
     var readOnly: Bool = false
+    /// The file picked in Files (USB drive, iCloud, On My iPhone) that this
+    /// cache copy saves back to. Nil for app-owned files.
+    var picked: PickedContainer? = nil
+    /// Last save back to the picked file failed. Cleared by a later save.
+    var unsaved: Bool = false
+    var unsavedNote: String = ""
+    /// Dismount was tapped once and the save failed; the next tap drops it.
+    var dismountRefused: Bool = false
 }
 
 /// iOS session. The picked file is copied into app cache before native open.
@@ -26,6 +34,8 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State var containerURL: URL?
+    /// The picked file behind containerURL when containerURL is its app copy.
+    @State var pickedContainer: PickedContainer?
     @State var pendingCreateURL: URL?
     @State var password = ""
     @State var lastUnlockPassword = ""
@@ -216,7 +226,7 @@ struct ContentView: View {
                 allowsMultipleSelection: true
             ) { result in
                 if case .success(let urls) = result {
-                    urls.forEach { _ = $0.startAccessingSecurityScopedResource() }
+                    urls.forEach { _ = ScopedGrants.shared.hold($0) }
                     if urls.isEmpty { return }
                     status = "Sharing \(urls.count) encrypted file(s) as-is."
                     SystemShare.present(items: urls)
@@ -229,7 +239,7 @@ struct ContentView: View {
             ) { result in
                 holdLock = false
                 if case .success(let urls) = result {
-                    urls.forEach { _ = $0.startAccessingSecurityScopedResource() }
+                    urls.forEach { _ = ScopedGrants.shared.hold($0) }
                     var skipped: [String] = []
                     for url in urls {
                         if alreadyHasKeyfile(url, in: keyfileURLs) {
@@ -245,8 +255,9 @@ struct ContentView: View {
             }
             .fileImporter(isPresented: $restoreHeaderPresented, allowedContentTypes: [.data]) { result in
                 if case .success(let url) = result {
-                    _ = url.startAccessingSecurityScopedResource()
+                    let held = ScopedGrants.shared.hold(url)
                     restoreVolumeHeader(url)
+                    if held { ScopedGrants.shared.release(url) }
                 }
             }
             .fileImporter(
@@ -256,7 +267,7 @@ struct ContentView: View {
             ) { result in
                 holdLock = false
                 if case .success(let urls) = result {
-                    urls.forEach { _ = $0.startAccessingSecurityScopedResource() }
+                    urls.forEach { _ = ScopedGrants.shared.hold($0) }
                     for url in urls where !basketURLs.contains(url) {
                         basketURLs.append(url)
                     }
@@ -281,7 +292,7 @@ struct ContentView: View {
             ) { result in
                 holdLock = false
                 if case .success(let urls) = result {
-                    urls.forEach { _ = $0.startAccessingSecurityScopedResource() }
+                    urls.forEach { _ = ScopedGrants.shared.hold($0) }
                     var skipped: [String] = []
                     for url in urls {
                         if alreadyHasKeyfile(url, in: hiddenKeyfileURLs) {
@@ -301,7 +312,7 @@ struct ContentView: View {
                 allowsMultipleSelection: true
             ) { result in
                 if case .success(let urls) = result {
-                    urls.forEach { _ = $0.startAccessingSecurityScopedResource() }
+                    urls.forEach { _ = ScopedGrants.shared.hold($0) }
                     importFromDevice(urls, move: moveFromDevice)
                 }
             }
@@ -395,10 +406,13 @@ struct ContentView: View {
                 idleUnit = split.unit
             }
             .onOpenURL { url in
-                _ = url.startAccessingSecurityScopedResource()
+                // Issue #42: copy into app storage like Choose container, and
+                // save back to the caller's file only on a verified save.
+                ingestPickedContainer(
+                    url,
+                    selectedStatus: "Received \(url.lastPathComponent). Any extension can be a volume. Open with the correct password, PIM, and keyfiles."
+                )
                 incomingFile = url
-                containerURL = url
-                status = "Received \(url.lastPathComponent). Any extension can be a volume. Open with the correct password, PIM, and keyfiles."
             }
     }
 
@@ -430,9 +444,12 @@ struct ContentView: View {
             Section("Received from another app") {
                 Text(incoming.lastPathComponent)
                 Button("Open as container") {
-                    containerURL = incoming
+                    // Issue #42: never mount the caller's file in place.
+                    if activePicked?.source != incoming || containerURL == nil {
+                        ingestPickedContainer(incoming)
+                        incomingFile = incoming
+                    }
                     selectedTab = 0
-                    status = "Selected \(incoming.lastPathComponent)"
                 }
                 Button("Share encrypted file") {
                     SystemShare.present(items: [incoming])
@@ -463,6 +480,7 @@ struct ContentView: View {
                 Spacer()
                 Button("Remove") {
                     keyfileURLs.removeAll { $0 == url }
+                    ScopedGrants.shared.release(url)
                 }
             }
         }
@@ -774,28 +792,29 @@ struct ContentView: View {
         }
     }
 
-    func ingestPickedContainer(_ url: URL) {
+    func ingestPickedContainer(_ url: URL, selectedStatus: String? = nil) {
         incomingFile = nil
         holdLock = false
-        _ = url.startAccessingSecurityScopedResource()
+        replacePickedContainer(nil)
         if isTemporaryContainer(url), FileManager.default.isReadableFile(atPath: url.path) {
             containerURL = url
-            status = "Selected \(url.lastPathComponent)"
+            status = selectedStatus ?? "Selected \(url.lastPathComponent)"
             return
         }
-        if let copied = copyScopedFile(url), FileManager.default.isReadableFile(atPath: copied.path) {
-            containerURL = copied
-            status = "Selected \(url.lastPathComponent)"
-            return
-        }
+        // Keep the picked file and its app copy apart for the life of the
+        // mount, so saves go back to the drive (issue #11).
+        let picked = PickedContainer(source: url)
+        replacePickedContainer(picked)
         containerURL = nil
-        status = AppStorageSpace.lastError.isEmpty ? AppStorageSpace.unreadable : AppStorageSpace.lastError
+        copyPickedIntoCache(picked, selectedStatus: selectedStatus)
     }
 
     func ensureContainerURL() -> URL? {
         if let url = containerURL, FileManager.default.isReadableFile(atPath: url.path) {
             return url
         }
+        // A picked file is copied again by copyPickedIntoCache, off the main queue.
+        if activePicked != nil { return nil }
         guard let url = containerURL, let copied = copyScopedFile(url),
               FileManager.default.isReadableFile(atPath: copied.path) else {
             return nil
@@ -818,12 +837,18 @@ struct ContentView: View {
     }
 
     func startOpenVolume() {
+        if let picked = activePicked, containerURL.map({ !FileManager.default.isReadableFile(atPath: $0.path) }) ?? true {
+            // The app copy was saved back and wiped at the last dismount.
+            copyPickedIntoCache(picked) { startOpenVolume() }
+            return
+        }
         guard let sourceURL = containerURL else {
             status = AppStorageSpace.lastError.isEmpty
                 ? "Could not read the container file. Pick it again from Files."
                 : AppStorageSpace.lastError
             return
         }
+        let picked = activePicked
         guard let url = ensureContainerURL() else {
             status = AppStorageSpace.lastError.isEmpty
                 ? "Could not read the container file. Pick it again from Files."
@@ -897,13 +922,14 @@ struct ContentView: View {
                     mountedVolumes.append(
                         MountedVolume(
                             handle: handle,
-                            sourceURL: sourceURL,
+                            sourceURL: picked?.source ?? sourceURL,
                             url: url,
-                            label: url.lastPathComponent,
+                            label: picked?.name ?? url.lastPathComponent,
                             dirPath: "",
                             entries: files,
                             truncated: truncated,
-                            readOnly: readOnly
+                            readOnly: readOnly,
+                            picked: picked
                         )
                     )
                     activeMountIndex = mountedVolumes.count - 1
@@ -999,55 +1025,90 @@ struct ContentView: View {
 
     private func shouldWriteBackMounted(_ vol: MountedVolume) -> Bool {
         if vol.readOnly { return false }
+        if vol.picked == nil { return false }
         if !mountedCachePath(vol.url.path) { return false }
         return vol.sourceURL != vol.url
     }
 
-    private func writeBackMountedCache(_ vol: MountedVolume, flush: Bool, wipeCache: Bool) -> Bool {
-        if !shouldWriteBackMounted(vol) { return true }
+    /// Flush, then save the app copy back to the picked file. ContainerSync
+    /// writes a verified full copy beside the original and swaps it in, or,
+    /// for big containers and drives that grant only the picked file, writes
+    /// the changed chunks in place and reads them back. It refuses when the
+    /// drive is gone or the file changed elsewhere since it was copied.
+    private func writeBackMountedCache(_ vol: MountedVolume, flush: Bool, wipeCache: Bool) -> ContainerSync.Outcome {
+        if !shouldWriteBackMounted(vol) { return .unchanged }
+        guard let picked = vol.picked else { return .unchanged }
         if flush {
             VcMobileBridge.flush(vol.handle)
         }
-        let source = vol.sourceURL
         let cache = vol.url
-        let accessed = source.startAccessingSecurityScopedResource()
-        defer {
-            if accessed { source.stopAccessingSecurityScopedResource() }
+        let phase = "Saving \(vol.label)"
+        let outcome = ContainerSync.save(cache: cache, to: picked) { pct in
+            VcMobileBridge.setProgress(Int32(pct), phase: phase)
         }
-        let staging = source.deletingLastPathComponent()
-            .appendingPathComponent(source.lastPathComponent + ".vcport-new")
-        do {
-            if FileManager.default.fileExists(atPath: staging.path) {
-                try FileManager.default.removeItem(at: staging)
-            }
-            try FileManager.default.copyItem(at: cache, to: staging)
-            let staged = fileSize(staging)
-            let expected = fileSize(cache)
-            if expected <= 0 || staged != expected {
-                try? FileManager.default.removeItem(at: staging)
-                return false
-            }
-            if FileManager.default.fileExists(atPath: source.path) {
-                _ = try FileManager.default.replaceItemAt(source, withItemAt: staging)
-            } else {
-                try FileManager.default.moveItem(at: staging, to: source)
-            }
-            if wipeCache { wipeFile(cache) }
-            return true
-        } catch {
-            try? FileManager.default.removeItem(at: staging)
-            return false
-        }
+        if outcome.saved && wipeCache { wipeFile(cache) }
+        return outcome
     }
 
+    /// Runs off the main queue after a change inside a volume. A failed save
+    /// marks the slot unsaved until Save again or a later save succeeds (#5).
     private func autoSaveSaveWarning(handles: Set<OpaquePointer>) -> String? {
-        let failedLabels = handles.compactMap { handle -> String? in
-            guard let vol = mountedVolumes.first(where: { $0.handle == handle }) else { return nil }
-            if !shouldWriteBackMounted(vol) { return nil }
-            if writeBackMountedCache(vol, flush: true, wipeCache: false) { return nil }
-            return vol.label
+        var failed: [(id: UUID, label: String, outcome: ContainerSync.Outcome)] = []
+        var saved: [UUID] = []
+        for handle in handles {
+            guard let vol = mountedVolumes.first(where: { $0.handle == handle }) else { continue }
+            if !shouldWriteBackMounted(vol) { continue }
+            let outcome = writeBackMountedCache(vol, flush: true, wipeCache: false)
+            if outcome.saved {
+                saved.append(vol.id)
+            } else {
+                failed.append((vol.id, vol.label, outcome))
+            }
         }
-        return MountReport.saveFailure(failedLabels)
+        let warning = MountReport.saveFailure(failed.map(\.label), outcome: failed.first?.outcome)
+        let savedIDs = saved
+        let failedVols = failed
+        DispatchQueue.main.async {
+            for id in savedIDs { markSaved(id) }
+            for f in failedVols {
+                markUnsaved(f.id, note: MountReport.saveFailure([f.label], outcome: f.outcome) ?? "")
+            }
+        }
+        return warning
+    }
+
+    func markSaved(_ id: UUID) {
+        guard let i = mountedVolumes.firstIndex(where: { $0.id == id }) else { return }
+        mountedVolumes[i].unsaved = false
+        mountedVolumes[i].unsavedNote = ""
+        mountedVolumes[i].dismountRefused = false
+    }
+
+    func markUnsaved(_ id: UUID, note: String) {
+        guard let i = mountedVolumes.firstIndex(where: { $0.id == id }) else { return }
+        mountedVolumes[i].unsaved = true
+        mountedVolumes[i].unsavedNote = note
+    }
+
+    /// Save again from the unsaved banner, with the volume still open.
+    func saveMountedAgain(_ index: Int) {
+        guard mountedVolumes.indices.contains(index) else { return }
+        let vol = mountedVolumes[index]
+        beginWork("Saving \(vol.label)…")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = writeBackMountedCache(vol, flush: true, wipeCache: false)
+            DispatchQueue.main.async {
+                endWork()
+                if outcome.saved {
+                    markSaved(vol.id)
+                    status = "Saved \(vol.label) to the original file."
+                } else {
+                    let note = MountReport.saveFailure([vol.label], outcome: outcome) ?? ""
+                    markUnsaved(vol.id, note: note)
+                    status = note
+                }
+            }
+        }
     }
 
     private func saveAndCloseMounted(_ vol: MountedVolume) -> (saved: Bool, hadSource: Bool) {
@@ -1055,7 +1116,7 @@ struct ContentView: View {
         if !shouldWriteBackMounted(vol) {
             return (true, false)
         }
-        return (writeBackMountedCache(vol, flush: false, wipeCache: true), true)
+        return (writeBackMountedCache(vol, flush: false, wipeCache: true).saved, true)
     }
 
     private func dismountStatusMessage(_ label: String, remaining: Int, outcome: (saved: Bool, hadSource: Bool)) -> String {
@@ -1130,10 +1191,31 @@ struct ContentView: View {
         if shouldWriteBackMounted(victim) {
             beginWork("Saving and dismounting \(victim.label)…")
             DispatchQueue.global(qos: .userInitiated).async {
+                // Save with the volume still open. If the drive is unplugged
+                // or the save fails, keep the slot so the changes are not
+                // lost; a second Dismount drops them (#5).
+                let first = writeBackMountedCache(victim, flush: true, wipeCache: false)
+                if !first.saved && !victim.dismountRefused {
+                    DispatchQueue.main.async {
+                        endWork()
+                        let note = MountReport.saveFailure([victim.label], outcome: first) ?? ""
+                        markUnsaved(victim.id, note: note)
+                        if let i = mountedVolumes.firstIndex(where: { $0.id == victim.id }) {
+                            mountedVolumes[i].dismountRefused = true
+                        }
+                        status = "\(note) Still mounted. Save again, or Dismount again to drop the changes."
+                    }
+                    return
+                }
                 let outcome = saveAndCloseMounted(victim)
+                if !outcome.saved {
+                    // Dismounted twice without a save: the person dropped the changes.
+                    wipeFile(victim.url)
+                }
                 DispatchQueue.main.async {
                     endWork()
                     finishDismountAt(index, victim: victim, outcome: outcome)
+                    releasePickedIfUnused(victim.picked)
                 }
             }
         } else {
@@ -1254,15 +1336,23 @@ struct ContentView: View {
         transferQueue.requestCancel()
         let wasOpen = volumeHandle != nil || !mountedVolumes.isEmpty
         var failedLabels: [String] = []
+        var worst: ContainerSync.Outcome?
+        let leaving = mountedVolumes
+        let background = wasOpen
+            ? UIApplication.shared.beginBackgroundTask(withName: "vcport-save", expirationHandler: nil)
+            : .invalid
         if wasOpen {
-            for vol in mountedVolumes {
+            for vol in leaving {
                 let outcome = saveAndCloseMounted(vol)
                 if outcome.hadSource && !outcome.saved {
                     failedLabels.append(vol.label)
+                    if worst != .partlyWritten { worst = vol.picked?.lastOutcome }
                 }
             }
         }
         clearMountedVolumeState()
+        leaving.forEach { releasePickedIfUnused($0.picked) }
+        if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
         password = ""
         hiddenProtectPassword = ""
         newPassword = ""
@@ -1274,7 +1364,8 @@ struct ContentView: View {
         if let next = MountLeave.status(
             wasOpen: wasOpen,
             failedLabels: failedLabels,
-            statusAlreadyPanic: status.hasPrefix("Panic")
+            statusAlreadyPanic: status.hasPrefix("Panic"),
+            outcome: worst
         ) {
             status = next
         }
@@ -1508,6 +1599,9 @@ struct ContentView: View {
         entropyMarks = []
         VcMobileBridge.resetEntropy()
         containerURL = nil
+        replacePickedContainer(nil)
+        // Issue #61: give back Files grants for keyfiles, basket, and picks.
+        ScopedGrants.shared.releaseAll(keeping: mountedVolumes.compactMap { $0.picked?.source })
         pendingCreateURL = nil
         incomingFile = nil
         entries = []
@@ -1546,16 +1640,22 @@ struct ContentView: View {
         let volumes = mountedVolumes
         let saving = !volumes.isEmpty
         if saving { beginWork("Saving and dismounting…") }
+        // Screen lock and idle can fire as the app leaves the foreground; ask
+        // for time so a save to a slow USB drive is not suspended half-way.
+        let background = UIApplication.shared.beginBackgroundTask(withName: "vcport-save", expirationHandler: nil)
         DispatchQueue.global(qos: .userInitiated).async {
             var failedLabels: [String] = []
+            var worst: ContainerSync.Outcome?
             for vol in volumes {
                 let outcome = saveAndCloseMounted(vol)
                 if outcome.hadSource && !outcome.saved {
                     failedLabels.append(vol.label)
+                    if worst != .partlyWritten { worst = vol.picked?.lastOutcome }
                 }
             }
-            let reported = MountReport.lockStatus(finishStatus, failedLabels: failedLabels)
+            let reported = MountReport.lockStatus(finishStatus, failedLabels: failedLabels, outcome: worst)
             DispatchQueue.main.async {
+                if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
                 clearMountedVolumeState()
                 if saving { endWork() }
                 wipeSessionFiles()
@@ -1582,8 +1682,17 @@ struct ContentView: View {
     /// to the picked file: unsaved changes are dropped on purpose.
     func panicWipe() {
         transferQueue.requestCancel()
+        // Collect picked files before closing clears the mounted list.
+        let picks = mountedVolumes.compactMap(\.picked) + [pickedContainer].compactMap { $0 }
         closeAllForPanic()
         clearTransferQueue()
+        // No save back. Drop every picked file and Files grant (#61). This runs
+        // before the keyfile/basket grant release below, which then no longer
+        // sees containerURL, so no grant is released twice.
+        picks.forEach { $0.forget() }
+        pickedContainer = nil
+        containerURL = nil
+        ScopedGrants.shared.releaseAll()
         password = ""
         holdLock = false
         createPassword = ""
@@ -1596,12 +1705,10 @@ struct ContentView: View {
         hiddenProtectPim = "0"
         entries = []
         dirPath = ""
-        // Issue #66: drop every picked factor and the selected container, and
-        // give back their security-scoped grants, so the next Open or Create
-        // cannot reuse keyfiles the person did not pick again.
-        let picked = keyfileURLs + hiddenKeyfileURLs + headerKeyfileURLs + basketURLs +
-            [containerURL, pendingCreateURL].compactMap { $0 }
-        picked.forEach { $0.stopAccessingSecurityScopedResource() }
+        // Issue #66: drop every picked factor and the selected container, so
+        // the next Open or Create cannot reuse keyfiles the person did not
+        // pick again. Their security-scoped grants were all given back above
+        // by ScopedGrants.releaseAll (each grant once, counted).
         keyfileURLs = []
         hiddenKeyfileURLs = []
         basketURLs = []
@@ -1711,6 +1818,7 @@ struct ContentView: View {
             var copied = 0
             var moved = 0
             var lastError: String?
+            var moveSources: [URL] = []
             for (index, url) in urls.enumerated() {
                 if !transferQueue.claim(index) {
                     publishTransferQueue()
@@ -1742,13 +1850,7 @@ struct ContentView: View {
                         lastError = failed
                     } else {
                         copied += 1
-                        if move {
-                            do {
-                                try FileManager.default.removeItem(at: url)
-                                moved += 1
-                            } catch {
-                            }
-                        }
+                        if move { moveSources.append(url) }
                     }
                 }
                 if let temp {
@@ -1758,6 +1860,15 @@ struct ContentView: View {
                 publishTransferQueue()
             }
             let saveWarning = copied > 0 ? autoSaveSaveWarning(handles: [handle]) : nil
+            // Issue #71: delete the originals only once the container holding
+            // the copies is saved. A failed save leaves them where they were.
+            if saveWarning == nil {
+                for url in moveSources {
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    if (try? FileManager.default.removeItem(at: url)) != nil { moved += 1 }
+                    if accessed { url.stopAccessingSecurityScopedResource() }
+                }
+            }
             let cancelled = transferQueue.cancelRequested && copied < urls.count && lastError == nil
             DispatchQueue.main.async {
                 clearTransferQueue()
@@ -1769,6 +1880,8 @@ struct ContentView: View {
                     base = "Copied \(copied) of \(urls.count) file(s). Queue cancelled."
                 } else if lastError != nil && copied == 0 {
                     base = lastError ?? "Could not copy that file into the volume."
+                } else if move && copied > 0 && saveWarning != nil {
+                    base = "Copied \(copied) file(s) into the volume. Originals kept because the container was not saved."
                 } else if move && moved < copied {
                     base = "Copied \(copied) file(s) into the volume. Could not delete the original; remove it in Files if you meant a move."
                 } else if move && copied == urls.count {
@@ -2133,6 +2246,29 @@ struct ContentView: View {
                     wipeUnlockForm()
                 }
                 status = rc == 0 ? success : headerErrorMessage(rc)
+                if rc == 0 { saveHeaderChangeToPicked(success) }
+            }
+        }
+    }
+
+    /// Header changes run on the app copy. Write them to the picked file
+    /// (USB drive, Files) too, or say plainly that only the copy changed.
+    /// Before this, a new password never reached a Files-picked container.
+    func saveHeaderChangeToPicked(_ success: String) {
+        guard let picked = activePicked, let cache = containerURL,
+              mountedCachePath(cache.path),
+              FileManager.default.isReadableFile(atPath: cache.path) else { return }
+        beginWork("Saving the new header to \(picked.name)…")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = ContainerSync.save(cache: cache, to: picked)
+            DispatchQueue.main.async {
+                endWork()
+                if outcome.saved {
+                    status = "\(success) Saved to \(picked.name)."
+                } else {
+                    let why = MountReport.saveFailure([picked.name], outcome: outcome) ?? ""
+                    status = "Changed in the app copy only. \(why) Open and dismount this container to retry the save."
+                }
             }
         }
     }
@@ -2171,6 +2307,7 @@ struct ContentView: View {
         status = rc == 0
             ? "Restored volume header. Open with the password that was current when the backup was made."
             : headerErrorMessage(rc)
+        if rc == 0 { saveHeaderChangeToPicked(status) }
     }
 
     func restoreEmbeddedHeader() {
@@ -2187,6 +2324,7 @@ struct ContentView: View {
         status = rc == 0
             ? "Restored from embedded backup header. Open with the same password, PIM, and keyfiles."
             : headerErrorMessage(rc)
+        if rc == 0 { saveHeaderChangeToPicked(status) }
     }
 
     func mkdirInVolume(_ name: String) {

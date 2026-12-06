@@ -254,6 +254,68 @@ class Phase5IosTests(unittest.TestCase):
         self.assertIn("VC_PORT_IOS_TEAM", phones)
 
 
+    def test_picked_container_saves_back_to_the_drive(self) -> None:
+        """Files and USB-drive containers: #11, #42, #61, #71, and #5 on iOS."""
+        view = read("ports/ios/VCPort/ContentView.swift")
+        picked = read("ports/ios/VCPort/ContentView+Picked.swift")
+        sync = read("ports/ios/VCPort/ContainerSync.swift")
+        mounted = read("ports/ios/VCPort/ContentView+Mounted.swift")
+        # #11: the picked file and its app copy stay separate for the mount.
+        ingest = view.split("func ingestPickedContainer(")[1].split("func ensureContainerURL()")[0]
+        self.assertIn("PickedContainer(source: url)", ingest)
+        self.assertNotIn("containerURL = copied", ingest)
+        self.assertIn("var picked: PickedContainer?", view)
+        self.assertIn("picked: picked", view)
+        self.assertIn("ContainerSync.copyIn(", picked)
+        self.assertIn("DispatchQueue.global", picked)
+        # #42: Open URL copies in too, never mounts the caller's file in place.
+        open_url = view.split(".onOpenURL { url in")[1].split("\n            }")[0]
+        self.assertIn("ingestPickedContainer(", open_url)
+        self.assertNotIn("containerURL = url", open_url)
+        # #61: every Files grant goes through the registry and is released.
+        self.assertNotIn("_ = url.startAccessingSecurityScopedResource()", view)
+        self.assertNotIn("_ = $0.startAccessingSecurityScopedResource()", view)
+        self.assertIn("ScopedGrants.shared.releaseAll(", view.split("func completeSessionReset")[1].split("func clearMountOptions()")[0])
+        panic = view.split("func panicWipe()")[1].split("func startInAppPreview()")[0]
+        self.assertIn("ScopedGrants.shared.releaseAll()", panic)
+        self.assertNotIn("ContainerSync.save", panic)
+        self.assertNotIn("writeBackMountedCache", panic)
+        # No trace: the bookmark lives in memory only.
+        self.assertIn("bookmarkData(", sync)
+        for persisted in ("UserDefaults", "Keychain", "write(to:"):
+            self.assertNotIn(persisted, sync)
+        # Saves refuse before writing when the drive is gone or the file changed.
+        save = sync.split("private static func saveLocked(")[1].split("static func replaceWhole(")[0]
+        self.assertLess(save.index("return .driveMissing"), save.index("replaceWhole("))
+        self.assertLess(save.index("return .changedElsewhere"), save.index("replaceWhole("))
+        self.assertIn("F_FULLFSYNC", sync)
+        # Verify, never assume: read back from the device (F_NOCACHE) and
+        # fail closed. The staged copy is checked before the swap, and the
+        # drive's chunks are checked before any in-place write.
+        self.assertIn("F_NOCACHE", sync)
+        whole = sync.split("static func replaceWhole(")[1].split("static func patchInPlace(")[0]
+        self.assertLess(whole.index("deviceDigests(staging) == digests"), whole.index("replaceItemAt"))
+        self.assertLess(whole.index("replaceItemAt"), whole.index("deviceDigests(url) == digests"))
+        patch = sync.split("static func patchInPlace(")[1]
+        self.assertLess(patch.index("outcome = .changedElsewhere"), patch.index("output.write"))
+        self.assertLess(patch.index("output.write"), patch.index("deviceDigests(url, chunks: chunks)"))
+        copy_in = sync.split("static func copyIn(")[1].split("static func cacheDigests(")[0]
+        self.assertIn("deviceDigests(dest) == digests", copy_in)
+        self.assertIn("outcome == .failed", save)
+        self.assertIn("NSFileCoordinator", sync)
+        # Header changes reach the picked file, not only the app copy.
+        self.assertIn("saveHeaderChangeToPicked(success)", view)
+        # #71: originals are deleted only after the container is saved.
+        imp = view.split("func importFromDevice")[1].split("func copySelectedToDevice")[0]
+        self.assertLess(imp.index("autoSaveSaveWarning"), imp.index("removeItem(at: url)"))
+        self.assertIn("if saveWarning == nil", imp)
+        # #5: a failed save keeps the slot open and offers Save again.
+        self.assertIn('Button("Save again")', mounted)
+        self.assertIn("saveMountedAgain(", mounted)
+        dismount = view.split("func dismountMountedAt")[1].split("func transferBetweenVolumes")[0]
+        self.assertLess(dismount.index("writeBackMountedCache"), dismount.index("saveAndCloseMounted"))
+        self.assertIn("dismountRefused", dismount)
+
 class Phase6ArchiveTests(unittest.TestCase):
     def test_no_desktop_fork_extras(self) -> None:
         if not FULL_TREE:

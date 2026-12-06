@@ -4,6 +4,11 @@ Release notes by version. The git commit list from Veracrypt_port is in [HISTORY
 
 ## Unreleased
 
+- iOS: containers picked in Files, including files on a USB drive (FAT, exFAT, APFS), now save back to that file. Before, edits and password changes stayed in the app copy and were dropped at dismount (#11). Open in from another app copies in first (#42).
+- iOS save-back: containers up to 512 MiB are written in full beside the original and swapped in. Bigger ones, and drives that only grant the picked file, get just the changed 1 MiB chunks written in place, headers last, flushed to the device and read back. A save refuses to write when the drive is unplugged or the file changed outside VC Port.
+- iOS: a failed save keeps the slot open with a **Save again** banner; a second Dismount drops the changes (#5). Move from device deletes the originals only after the container is saved (#71).
+- iOS: every Files grant is released on Remove, session reset, and Panic (#61). The pick is remembered in memory only, so an unplugged drive can be found again in the same session; nothing is written to disk.
+
 - This line has **no** fingerprint / Face ID extra. `experimental-biometrics` is **stale**. Live Check for updates is not here.
 
 - [HISTORY.md](HISTORY.md) copies the Veracrypt_port git commit list so the VCPort phone tree has the same history as the full repo.
