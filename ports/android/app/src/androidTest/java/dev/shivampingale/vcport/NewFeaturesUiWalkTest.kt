@@ -331,7 +331,7 @@ class NewFeaturesUiWalkTest {
                 java.io.RandomAccessFile(vol, "r").use { s ->
                     java.io.FileInputStream(p.fileDescriptor).use { dIn ->
                         java.io.FileOutputStream(p.fileDescriptor).use { dOut ->
-                            SafeSave.syncInPlace(s.channel, dIn.channel, dOut.channel) { p.fileDescriptor.sync() }
+                            SafeSave.syncInPlace(s.channel, dIn.channel, dOut.channel, { p.fileDescriptor.sync() })
                         }
                     }
                 }
