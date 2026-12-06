@@ -118,6 +118,10 @@ final class ContainerSyncTests: XCTestCase {
         ContainerSync.atomicLimit = 0
         let source = drive.appendingPathComponent("sneaky.hc")
         try pattern(4 * ContainerSync.chunkSize, seed: 6).write(to: source)
+        // A whole-second time survives setAttributes exactly; a sub-second
+        // one does not on APFS, and the stamp compares the full value.
+        let when = Date(timeIntervalSince1970: 1_780_000_000)
+        try FileManager.default.setAttributes([.modificationDate: when], ofItemAtPath: source.path)
         let picked = PickedContainer(source: source)
         let cache = cacheURL()
         defer { try? FileManager.default.removeItem(at: cache); picked.forget() }
@@ -125,7 +129,7 @@ final class ContainerSyncTests: XCTestCase {
         let stamp = try XCTUnwrap(picked.baseline?.stamp)
 
         try overwrite(source, at: UInt64(2 * ContainerSync.chunkSize), with: Data(repeating: 0x55, count: 64))
-        let when = try XCTUnwrap(stamp.modified)
+        XCTAssertEqual(stamp.modified, when)
         try FileManager.default.setAttributes([.modificationDate: when], ofItemAtPath: source.path)
         XCTAssertEqual(ContainerSync.stamp(source), stamp)
         let onDrive = try Data(contentsOf: source)
