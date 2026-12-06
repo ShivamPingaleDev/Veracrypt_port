@@ -4185,30 +4185,79 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    /**
+     * Save [src] over the document at [uri] without ever truncating it first.
+     * See [SafeSave]: atomic rename for file paths, and an in-place sync that
+     * rewrites only changed chunks (headers last) for SAF documents. Only a
+     * provider that refuses "rw" or gives a non-seekable pipe (usually a cloud
+     * provider that stages the upload itself) falls back to a full stream write.
+     */
     private fun copyFileToUri(src: File, uri: Uri): Boolean {
-        if (!src.isFile) return false
-        val expected = src.length()
-        fun write(out: java.io.OutputStream): Boolean {
-            val copied = src.inputStream().use { input -> input.copyTo(out) }
-            out.flush()
-            if (expected <= 0L || copied != expected) return false
-            return true
-        }
-        return try {
-            val pfd = contentResolver.openFileDescriptor(uri, "w") ?: return false
-            pfd.use {
-                val ok = FileOutputStream(it.fileDescriptor).use { out -> write(out) }
-                if (!ok) return false
-                it.fileDescriptor.sync()
+        if (!src.isFile || src.length() <= 0L) return false
+        if (uri.scheme == "file") {
+            val target = uri.path?.let { File(it) } ?: return false
+            if (SafeSave.replaceFileAtomically(src, target)) return true
+            // No room or no permission for a sibling: fall back to the
+            // non-truncating chunk sync. The target is still untouched here.
+            return try {
+                SafeSave.syncFileInPlace(src, target)
                 true
-            }
-        } catch (_: Exception) {
-            try {
-                contentResolver.openOutputStream(uri)?.use { out -> write(out) } == true
             } catch (_: Exception) {
                 false
             }
         }
+        val inPlace = try {
+            contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
+                java.io.RandomAccessFile(src, "r").use { s ->
+                    java.io.FileInputStream(pfd.fileDescriptor).use { dIn ->
+                        FileOutputStream(pfd.fileDescriptor).use { dOut ->
+                            SafeSave.syncInPlace(s.channel, dIn.channel, dOut.channel) {
+                                pfd.fileDescriptor.sync()
+                            }
+                        }
+                    }
+                }
+                true
+            }
+        } catch (_: java.io.FileNotFoundException) {
+            // Provider refused mode "rw" before anything was written.
+            null
+        } catch (e: java.io.IOException) {
+            // ESPIPE (pipe-backed provider) fails on the first read, before any write.
+            if (e.message?.contains("ESPIPE") == true || e.message?.contains("seek", true) == true) null
+            else false
+        } catch (_: UnsupportedOperationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: Exception) {
+            false
+        }
+        if (inPlace != null) return inPlace
+        return streamCopyToUri(src, uri)
+    }
+
+    /** Last resort for providers without seekable "rw": full write with truncate. */
+    private fun streamCopyToUri(src: File, uri: Uri): Boolean {
+        val expected = src.length()
+        for (mode in listOf("wt", "w")) {
+            try {
+                val ok = contentResolver.openOutputStream(uri, mode)?.use { out ->
+                    val copied = src.inputStream().use { it.copyTo(out) }
+                    out.flush()
+                    if (out is FileOutputStream) out.fd.sync()
+                    copied == expected
+                } ?: continue
+                return ok
+            } catch (_: IllegalArgumentException) {
+                continue
+            } catch (_: java.io.FileNotFoundException) {
+                continue
+            } catch (_: Exception) {
+                return false
+            }
+        }
+        return false
     }
 
     private fun copyToCache(uri: Uri): String {
