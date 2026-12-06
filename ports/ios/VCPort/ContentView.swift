@@ -1155,6 +1155,7 @@ struct ContentView: View {
         }
         activeMountIndex = next
         let v = mountedVolumes[next]
+        aimAtMount(v)
         volumeHandle = v.handle
         dirPath = v.dirPath
         entries = v.entries
@@ -1182,6 +1183,14 @@ struct ContentView: View {
         listTruncated = v.truncated
         selectedNames = []
         hashResult = ""
+        aimAtMount(v)
+    }
+
+    /// Header tools, Volume properties and the picked-file save follow the
+    /// slot on screen, not the last volume opened (#68).
+    func aimAtMount(_ v: MountedVolume) {
+        containerURL = v.url
+        replacePickedContainer(v.picked)
     }
 
     func dismountMountedAt(_ index: Int) {
@@ -1559,10 +1568,15 @@ struct ContentView: View {
         for url in keys where url.path.hasPrefix(tmp) {
             wipeFile(url)
         }
-        if let url = containerURL, isTemporaryContainer(url) {
+        // Only the new volume's cache. containerURL can be a mounted slot's
+        // cache, and wiping it drops that volume's changes (#67).
+        if let url = containerURL, isTemporaryContainer(url),
+           url != pendingCreateURL,
+           !mountedVolumes.contains(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) {
             wipeFile(url)
         }
-        if let url = pendingCreateURL, isTemporaryContainer(url) {
+        if let url = pendingCreateURL, isTemporaryContainer(url),
+           !mountedVolumes.contains(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) {
             wipeFile(url)
         }
         completeSessionReset(statusMessage)

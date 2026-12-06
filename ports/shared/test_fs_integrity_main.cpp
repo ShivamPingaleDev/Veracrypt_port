@@ -16,6 +16,7 @@
 
 #include "vc_mobile.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -461,6 +462,79 @@ static void test_exfat_folder_growth (void)
 	unlink (vol.c_str ());
 }
 
+/* Patch the first UTF-16LE occurrence of `from` in the volume's data area
+ * to `to` (same length). Used to build a folder that holds two names which
+ * differ only in case, which the app itself refuses to create. */
+static bool patch_utf16 (VcVolume *v, const char *from, const char *to)
+{
+	size_t n = strlen (from);
+	std::vector<uint8_t> pat (n * 2), rep (n * 2);
+	for (size_t i = 0; i < n; ++i)
+	{
+		pat[i * 2] = (uint8_t) from[i];
+		rep[i * 2] = (uint8_t) to[i];
+	}
+	std::vector<uint8_t> buf (1 << 20);
+	uint64_t total = vc_size (v);
+	for (uint64_t off = 0; off < total; off += buf.size () - 64)
+	{
+		size_t want = (size_t) std::min<uint64_t> (buf.size (), total - off);
+		if (vc_read (v, off, buf.data (), want) != VC_OK)
+			return false;
+		for (size_t i = 0; i + pat.size () <= want; ++i)
+			if (memcmp (&buf[i], pat.data (), pat.size ()) == 0)
+				return vc_write (v, off + i, rep.data (), rep.size ()) == VC_OK;
+		if (want < buf.size ())
+			break;
+	}
+	return false;
+}
+
+/* #73: with "case.txt" and "CASE.txt" in one folder, an action on the
+ * second row must reach the second entry, never the first. */
+static void test_case_twins (const char *fs)
+{
+	printf ("\n%s names that differ only in case (#73)\n", fs);
+	std::string vol = temp_path ("case");
+	expect (create (vol, fs, 16ull << 20, 0) == VC_OK, "create volume");
+	VcVolume *v = open_vol (vol);
+	expect (v != nullptr, "open volume");
+	if (!v)
+		return;
+	std::string a = make_src ("lower-case-original\n");
+	std::string b = make_src ("upper-case-twin\n");
+	expect (vc_import_file (v, "/", a.c_str (), "case.txt") == VC_OK, "import case.txt");
+	expect (vc_import_file (v, "/", b.c_str (), "qzxw.txt") == VC_OK, "import qzxw.txt");
+	vc_close (v);
+	v = open_vol (vol);
+	expect (v != nullptr && patch_utf16 (v, "qzxw", "CASE"), "rename the second entry to CASE.txt on disk");
+	if (!v)
+		return;
+	vc_close (v);
+	v = open_vol (vol);
+	expect (v != nullptr, "reopen");
+	if (!v)
+		return;
+	auto l = list (v, "/");
+	expect (has (l, "case.txt") && has (l, "CASE.txt"), "both rows listed");
+	expect (read_file (v, "CASE.txt") == "upper-case-twin\n", "preview of CASE.txt reads CASE.txt");
+	expect (read_file (v, "case.txt") == "lower-case-original\n", "preview of case.txt reads case.txt");
+	expect (read_file (v, "Case.txt") == "<error>", "a third spelling is refused as ambiguous");
+	expect (vc_delete_file (v, "CASE.txt") == VC_OK, "delete CASE.txt");
+	vc_close (v);
+	v = open_vol (vol);
+	expect (v != nullptr, "reopen after delete");
+	if (!v)
+		return;
+	l = list (v, "/");
+	expect (has (l, "case.txt") && !has (l, "CASE.txt"), "only CASE.txt was removed");
+	expect (read_file (v, "case.txt") == "lower-case-original\n", "case.txt bytes untouched");
+	vc_close (v);
+	unlink (a.c_str ());
+	unlink (b.c_str ());
+	unlink (vol.c_str ());
+}
+
 int main ()
 {
 	printf ("VC Port filesystem and header integrity\n");
@@ -473,6 +547,8 @@ int main ()
 	test_non_bmp_names ("exFAT");
 	test_exfat_nested_mkdir ();
 	test_exfat_folder_growth ();
+	test_case_twins ("FAT");
+	test_case_twins ("exFAT");
 	printf ("\n%d passed, %d failed\n", gPass, gFail);
 	return gFail ? 1 : 0;
 }
