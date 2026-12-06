@@ -802,10 +802,131 @@ int place_set (const Exfat *g, vc_bytes &dir, const uint8_t *set, size_t set_byt
 	return VC_OK;
 }
 
-int insert_set (VcVolume *v, const Exfat *g, vc_bytes &dir, const uint8_t *set, size_t set_bytes,
-	const Found *into = nullptr)
+/* Give the subdirectory `into` (at `dir_path`) one more zeroed cluster and
+ * record the new size in its entry in the parent folder. A subdirectory used
+ * to stay at its first cluster, so a folder made on the phone took only ~32
+ * files on exFAT before every further import failed. A contiguous folder
+ * stays contiguous when the next cluster is free; otherwise its run becomes a
+ * FAT chain, as the exFAT spec allows. */
+int grow_subdir (VcVolume *v, const Exfat *g, const char *dir_path, Found *into, vc_bytes &dir)
 {
+	if (!dir_path || !into || into->entry.first_cluster < 2)
+		return VC_ERR_MEMORY;
+	const uint64_t old_size = into->entry.size ? into->entry.size : g->cluster_size;
+	const uint32_t count = (uint32_t) ((old_size + g->cluster_size - 1) / g->cluster_size);
+	const uint64_t new_size = (uint64_t) (count + 1) * g->cluster_size;
+	if (new_size > (256ull << 20))
+		return VC_ERR_MEMORY; /* exFAT directory limit */
+	const uint32_t first = into->entry.first_cluster;
+	int no_fat = into->no_fat;
+	uint32_t added = 0;
+	int rc;
+	if (no_fat)
+	{
+		uint32_t next = first + count;
+		int used = 1;
+		if (cluster_in_heap (g, next) && bitmap_get (v, g, next, &used) == VC_OK && !used)
+		{
+			rc = bitmap_set (v, g, next, 1);
+			if (rc != VC_OK)
+				return rc;
+			added = next;
+		}
+	}
+	if (!added)
+	{
+		rc = find_run (v, g, 1, &added);
+		if (rc != VC_OK)
+			return rc;
+		rc = mark_run (v, g, added, 1, 1);
+		if (rc != VC_OK)
+			return rc;
+		uint32_t last = first;
+		if (no_fat)
+		{
+			for (uint32_t i = 0; i + 1 < count; ++i)
+			{
+				rc = fat_set (v, g, first + i, first + i + 1);
+				if (rc != VC_OK)
+					return rc;
+			}
+			last = first + count - 1;
+			no_fat = 0;
+		}
+		else
+		{
+			for (uint32_t i = 1; i < count; ++i)
+			{
+				uint32_t nx = fat_get (v, g, last);
+				if (!cluster_in_heap (g, nx))
+					return VC_ERR_IO;
+				last = nx;
+			}
+		}
+		rc = fat_set (v, g, last, added);
+		if (rc != VC_OK)
+			return rc;
+	}
+	vc_bytes zero (g->cluster_size, 0);
+	if (write_all (v, cluster_off (g, added), zero.data (), zero.size ()) != VC_OK)
+		return VC_ERR_IO;
+
+	/* Update this folder's stream extension in its own parent. */
+	std::string path = dir_path;
+	while (path.size () > 1 && path.back () == '/')
+		path.pop_back ();
+	Found holder;
+	vc_bytes pdir;
+	rc = load_parent (v, g, path.c_str (), &holder, pdir);
+	if (rc != VC_OK)
+		return rc;
+	Found self;
+	rc = find_in_dir (pdir.data (), pdir.size (), basename_of (path.c_str ()), &self);
+	if (rc != VC_OK || self.entry.first_cluster != first)
+		return VC_ERR_IO;
+	uint8_t *e = &pdir[self.offset];
+	uint8_t *stream = e + 32;
+	stream[1] = (uint8_t) ((stream[1] & ~0x02) | (no_fat ? 0x02 : 0));
+	put64 (stream + 8, new_size);
+	put64 (stream + 24, new_size);
+	put16 (e + 2, set_checksum (e, self.set_bytes));
+	rc = save_dir (v, g, pdir, holder.entry.first_cluster >= 2 ? &holder : nullptr);
+	if (rc != VC_OK)
+		return rc;
+
+	into->entry.size = new_size;
+	into->no_fat = no_fat;
+	dir.resize ((size_t) new_size, 0);
+	return VC_OK;
+}
+
+/* place_set, growing a full subdirectory (needs its path) as often as needed. */
+int place_set_grow (VcVolume *v, const Exfat *g, vc_bytes &dir, const uint8_t *set, size_t set_bytes,
+	Found *into, const char *dir_path)
+{
+	if (into && into->entry.first_cluster >= 2)
+	{
+		/* Directory buffers are loaded to the stream size; make sure the
+		 * buffer covers it before looking for room. */
+		uint64_t cap = into->entry.size ? into->entry.size : g->cluster_size;
+		if (dir.size () < cap)
+			dir.resize ((size_t) cap, 0);
+	}
 	int rc = place_set (g, dir, set, set_bytes, into);
+	for (int tries = 0; rc == VC_ERR_MEMORY && into && into->entry.first_cluster >= 2 && tries < 4; ++tries)
+	{
+		rc = grow_subdir (v, g, dir_path, into, dir);
+		if (rc != VC_OK)
+			return rc;
+		rc = place_set (g, dir, set, set_bytes, into);
+	}
+	return rc;
+}
+
+int insert_set (VcVolume *v, const Exfat *g, vc_bytes &dir, const uint8_t *set, size_t set_bytes,
+	Found *into = nullptr, const char *dir_path = nullptr)
+{
+	int rc = place_set_grow (v, g, dir, set, set_bytes, into, dir_path);
 	if (rc != VC_OK)
 		return rc;
 	return save_dir (v, g, dir, into);
@@ -1224,7 +1345,7 @@ int vc_exfat_import (VcVolume *volume, const char *dest_dir, const char *src_pat
 	size_t set_bytes = 32u * (2u + name_entries);
 	vc_bytes set (set_bytes);
 	build_file_set (set.data (), set_bytes, name16, nlen, 0, first, size, 1);
-	rc = insert_set (volume, &g, dir, set.data (), set_bytes, in_root ? nullptr : &parent);
+	rc = insert_set (volume, &g, dir, set.data (), set_bytes, in_root ? nullptr : &parent, dest_dir);
 	if (rc != VC_OK && need)
 		free_clusters (volume, &g, first, size, 1); /* no entry names this run */
 	return rc;
@@ -1308,7 +1429,7 @@ int vc_exfat_mkdir (VcVolume *volume, const char *parent_dir, const char *name)
 	size_t set_bytes = 32u * (2u + name_entries);
 	vc_bytes set (set_bytes);
 	build_file_set (set.data (), set_bytes, name16, nlen, 1, first, g.cluster_size, 1);
-	rc = insert_set (volume, &g, dir, set.data (), set_bytes, in_root ? nullptr : &into);
+	rc = insert_set (volume, &g, dir, set.data (), set_bytes, in_root ? nullptr : &into, parent_dir);
 	if (rc != VC_OK)
 		free_clusters (volume, &g, first, g.cluster_size, 1); /* no entry names this cluster */
 	return rc;
@@ -1399,7 +1520,11 @@ int vc_exfat_rename (VcVolume *volume, const char *path, const char *new_name)
 		old.entry.first_cluster, old.entry.size, old.no_fat);
 	/* Place the new set while the old one is still live, so it cannot reuse
 	 * the old slots, then retire the old set. One buffer, one write. */
-	rc = place_set (&g, dir, set.data (), set_bytes, &into);
+	char holder_path[512];
+	rc = parent_of (path, holder_path, sizeof (holder_path));
+	if (rc != VC_OK)
+		return rc;
+	rc = place_set_grow (volume, &g, dir, set.data (), set_bytes, &into, holder_path);
 	if (rc != VC_OK)
 		return rc;
 	for (size_t i = 0; i < old.set_bytes; i += 32)

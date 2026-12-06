@@ -66,6 +66,16 @@ int main (int argc, char **argv)
 		int rc = 0;
 		rc |= vc_import_file (v, "/", payload.c_str (), "\xF0\x9F\x93\xB7 holiday \xF0\x9F\x8C\xB4 \xC3\x9Cn\xC3\xAF.jpg");
 		rc |= vc_import_file (v, "/", payload.c_str (), longName.c_str ());
+		/* A grown folder in both shapes: /Grown has a file right behind its
+		 * first cluster (FAT-chain growth), /Docs below grows contiguously. */
+		rc |= vc_mkdir (v, "/", "Grown");
+		rc |= vc_import_file (v, "/", payload.c_str (), "blocker.txt");
+		for (int i = 0; i < 150; ++i)
+		{
+			char n[64];
+			snprintf (n, sizeof (n), "grown file %03d with a longer name.txt", i);
+			rc |= vc_import_file (v, "/Grown", payload.c_str (), n);
+		}
 		rc |= vc_mkdir (v, "/", "Docs");
 		rc |= vc_mkdir (v, "/Docs", "Inner \xF0\x9F\x8C\x8A");
 		rc |= vc_import_file (v, "/Docs/Inner \xF0\x9F\x8C\x8A", payload.c_str (), "deep \xF0\x9F\xA6\x8A.txt");

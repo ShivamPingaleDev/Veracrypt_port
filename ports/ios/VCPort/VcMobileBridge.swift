@@ -124,10 +124,19 @@ enum VcMobileBridge {
         }
     }
 
+    /// New names written into a volume are stored precomposed (NFC), the form
+    /// Windows, Linux and Android use. iOS file URLs hand names back
+    /// decomposed (NFD: "U" + U+0308), which the volume would otherwise keep
+    /// byte for byte, so the same visible name could exist twice and search
+    /// on a desktop would miss it. Existing entries are looked up as listed.
+    static func volumeName(_ name: String) -> String {
+        name.precomposedStringWithCanonicalMapping
+    }
+
     static func importFile(_ handle: OpaquePointer, destDir: String, src: String, destName: String) -> Int32 {
         destDir.withCString { cDir in
             src.withCString { cSrc in
-                destName.withCString { cName in
+                volumeName(destName).withCString { cName in
                     vc_import_file(handle, cDir, cSrc, cName)
                 }
             }
@@ -142,7 +151,7 @@ enum VcMobileBridge {
 
     static func mkdir(_ handle: OpaquePointer, parent: String, name: String) -> Int32 {
         parent.withCString { cParent in
-            name.withCString { cName in
+            volumeName(name).withCString { cName in
                 vc_mkdir(handle, cParent, cName)
             }
         }
@@ -156,7 +165,7 @@ enum VcMobileBridge {
 
     static func renameFile(_ handle: OpaquePointer, path: String, newName: String) -> Int32 {
         path.withCString { cPath in
-            newName.withCString { cName in
+            volumeName(newName).withCString { cName in
                 vc_rename(handle, cPath, cName)
             }
         }

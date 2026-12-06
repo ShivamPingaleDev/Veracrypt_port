@@ -1334,14 +1334,18 @@ static int fat_short_taken (const uint8_t *dir, size_t bytes, const uint8_t shor
 	return 0;
 }
 
-static void fat_unique_short11 (const uint8_t *dir, size_t bytes, uint8_t short11[11])
+/* Pick a free 8.3 alias. Tails used to stop at ~99, so the 100th similar
+ * long name in one folder reused GROWN~99 and every later one did too:
+ * duplicate short names that fsck.fat flags and Windows can mix up. Go up to
+ * ~999999 (one base character kept) and fail rather than duplicate. */
+static int fat_unique_short11 (const uint8_t *dir, size_t bytes, uint8_t short11[11])
 {
 	uint8_t base[11];
 	memcpy (base, short11, 11);
-	for (int n = 1; n < 100; ++n)
+	if (!fat_short_taken (dir, bytes, short11))
+		return VC_OK;
+	for (int n = 1; n < 1000000; ++n)
 	{
-		if (!fat_short_taken (dir, bytes, short11))
-			return;
 		memcpy (short11, base, 11);
 		char tag[8];
 		snprintf (tag, sizeof (tag), "~%d", n);
@@ -1349,8 +1353,17 @@ static void fat_unique_short11 (const uint8_t *dir, size_t bytes, uint8_t short1
 		int keep = 8 - (int) tlen;
 		if (keep < 1)
 			keep = 1;
-		memcpy (short11 + keep, tag, tlen);
+		/* Keep the tail directly after the base name, so "AB" gives "AB~1". */
+		int used = 0;
+		while (used < keep && base[used] != ' ')
+			++used;
+		memset (short11, ' ', 8);
+		memcpy (short11, base, (size_t) used);
+		memcpy (short11 + used, tag, tlen);
+		if (!fat_short_taken (dir, bytes, short11))
+			return VC_OK;
 	}
+	return VC_ERR_FORMAT;
 }
 
 static void fat_write_lfn_slot (uint8_t *e, int seq, int last, uint8_t sum, const uint16_t *utf16, int utf16n)
@@ -1545,7 +1558,9 @@ static int fat_insert_entry (VcVolume *volume, FatGeom *g, uint32_t dirCluster,
 	}
 	uint8_t short11[11];
 	fat_make_short11 (name, short11);
-	fat_unique_short11 (dir.data (), dir.size (), short11);
+	int urc = fat_unique_short11 (dir.data (), dir.size (), short11);
+	if (urc != VC_OK)
+		return urc;
 	uint8_t sum = fat_lfn_checksum (short11);
 	size_t at = (size_t) slot * 32;
 	for (int seq = lfnSlots; seq >= 1; --seq)

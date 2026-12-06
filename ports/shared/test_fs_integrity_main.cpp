@@ -398,6 +398,69 @@ static void test_exfat_nested_mkdir (void)
 	unlink (vol.c_str ());
 }
 
+/* A folder made on the phone used to keep its first cluster forever, so on
+ * exFAT it took ~32 files and then every import into it failed. Grow it:
+ * contiguous when the next cluster is free (/B), as a FAT chain when a file
+ * already sits right behind it (/A), and keep working after reopen. */
+static void test_exfat_folder_growth (void)
+{
+	printf ("\nexFAT folders grow past one cluster\n");
+	std::string vol = temp_path ("exgrow");
+	expect (create (vol, "exFAT", 32ull << 20, 0) == VC_OK, "create exFAT volume");
+	VcVolume *v = open_vol (vol);
+	expect (v != nullptr, "open volume");
+	if (!v)
+		return;
+	std::string small = make_src ("x\n");
+	std::string big = make_src (std::string (20000, 'b'));
+	expect (vc_mkdir (v, "/", "A") == VC_OK, "mkdir /A");
+	expect (vc_import_file (v, "/", big.c_str (), "blocker.bin") == VC_OK, "file right behind /A");
+	expect (vc_mkdir (v, "/", "B") == VC_OK, "mkdir /B");
+	int okA = 1, okB = 1;
+	for (int i = 0; i < 200; ++i)
+	{
+		char n[64];
+		snprintf (n, sizeof (n), "file number %03d with a longer name.txt", i);
+		okA &= vc_import_file (v, "/A", small.c_str (), n) == VC_OK;
+		okB &= vc_import_file (v, "B", small.c_str (), n) == VC_OK;
+	}
+	expect (okA, "200 files into /A (chain growth)");
+	expect (okB, "200 files into /B (contiguous growth)");
+	expect (vc_mkdir (v, "/A", "Sub") == VC_OK, "mkdir inside a grown folder");
+	expect (vc_rename (v, "/A/file number 000 with a longer name.txt",
+		"renamed with a much much much longer name that needs more entries.txt") == VC_OK, "rename inside a grown folder");
+	vc_close (v);
+
+	v = open_vol (vol);
+	expect (v != nullptr, "reopen volume");
+	if (!v)
+		return;
+	auto a = list (v, "/A");
+	auto b = list (v, "/B");
+	expect (a.size () == 201, "/A lists 200 files + Sub after reopen");
+	expect (b.size () == 200, "/B lists 200 files after reopen");
+	expect (read_file (v, "/A/file number 199 with a longer name.txt") == "x\n", "last file in /A intact");
+	expect (read_file (v, "/B/file number 150 with a longer name.txt") == "x\n", "file in /B intact");
+	expect (read_file (v, "/blocker.bin") == std::string (20000, 'b'), "file behind /A untouched");
+	expect (has (a, "renamed with a much much much longer name that needs more entries.txt"), "renamed file listed");
+	int del = 1;
+	for (int i = 1; i < 200; ++i)
+	{
+		char n[80];
+		snprintf (n, sizeof (n), "/A/file number %03d with a longer name.txt", i);
+		del &= vc_delete_file (v, n) == VC_OK;
+	}
+	del &= vc_delete_file (v, "/A/renamed with a much much much longer name that needs more entries.txt") == VC_OK;
+	expect (del, "delete every file in /A");
+	expect (vc_rmdir (v, "/A/Sub") == VC_OK, "rmdir /A/Sub");
+	expect (vc_rmdir (v, "/A") == VC_OK, "rmdir the grown, emptied /A");
+	expect (!has (list (v, "/"), "A") && has (list (v, "/"), "B"), "root keeps B, A gone");
+	vc_close (v);
+	unlink (small.c_str ());
+	unlink (big.c_str ());
+	unlink (vol.c_str ());
+}
+
 int main ()
 {
 	printf ("VC Port filesystem and header integrity\n");
@@ -409,6 +472,7 @@ int main ()
 	test_non_bmp_names ("FAT");
 	test_non_bmp_names ("exFAT");
 	test_exfat_nested_mkdir ();
+	test_exfat_folder_growth ();
 	printf ("\n%d passed, %d failed\n", gPass, gFail);
 	return gFail ? 1 : 0;
 }

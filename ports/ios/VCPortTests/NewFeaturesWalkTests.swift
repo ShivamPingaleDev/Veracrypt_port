@@ -136,6 +136,7 @@ final class NewFeaturesWalkTests: XCTestCase {
         let listed = onMainValue { t.entryNames() }.first { $0 == emojiName } ?? emojiName
         let nfdOnDisk = listed.unicodeScalars.count != emojiName.unicodeScalars.count
         print("emoji name listed as \(listed.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")) (decomposed: \(nfdOnDisk))")
+        XCTAssertFalse(nfdOnDisk, "new names are stored precomposed (NFC), as Windows and Android write them")
         XCTAssertTrue(onMainValue { t.exportNamed(longName, outLong) })
         XCTAssertTrue(onMainValue { t.exportNamed(listed, outEmoji) }, "export by listed emoji name (decomposed: \(nfdOnDisk))")
         XCTAssertEqual(try? Data(contentsOf: outLong), longBytes)

@@ -16,13 +16,15 @@ cmake --build "$BUILD" --target vc_fs_dump >/dev/null || exit 1
 "$BUILD/vc_fs_dump" "$OUT" || { echo "FAIL  writer operations"; exit 1; }
 FAIL=0
 if [ "$(uname)" = Darwin ]; then
-	fsck_msdos -n "$OUT/plain-FAT.img" || FAIL=1
-	fsck_exfat -n "$OUT/plain-exFAT.img" || FAIL=1
 	for fs in FAT exFAT; do
 		dev="$(hdiutil attach -readonly -nomount -imagekey diskimage-class=CRawDiskImage "$OUT/plain-$fs.img" | awk 'NR==1{print $1}')"
 		mp="$OUT/mnt-$fs"
 		mkdir -p "$mp"
 		if [ "$fs" = FAT ]; then t=msdos; else t=exfat; fi
+		# fsck_exfat cannot size a plain file (ioctl ENOTTY), so check the
+		# attached device node for both filesystems.
+		echo "== fsck_$t -n $dev"
+		"fsck_$t" -n "$dev" || { echo "FAIL  fsck_$t on $fs"; FAIL=1; }
 		if mount -t "$t" -o rdonly "$dev" "$mp"; then
 			echo "== $fs as macOS sees it"
 			ls -1 "$mp" "$mp/Docs" "$mp/Docs/Inner 🌊" | grep -v '^f[0-9][0-9]\.txt$'
@@ -30,6 +32,10 @@ if [ "$(uname)" = Darwin ]; then
 			[ -f "$mp/Docs/Inner 🌊/deep 🦊.txt" ] || { echo "FAIL  $fs nested emoji path not found by macOS"; FAIL=1; }
 			[ -f "$mp/Docs/renamed 🐱.txt" ] || { echo "FAIL  $fs renamed file not found by macOS"; FAIL=1; }
 			[ ! -e "$mp/Docs/f01.txt" ] || { echo "FAIL  $fs deleted file still there"; FAIL=1; }
+			n="$(ls "$mp/Grown" | wc -l | tr -d ' ')"
+			echo "$fs /Grown holds $n files (expect 150)"
+			[ "$n" = 150 ] || { echo "FAIL  $fs grown folder lost files"; FAIL=1; }
+			[ "$(ls "$mp/Docs" | wc -l | tr -d ' ')" = 41 ] || { echo "FAIL  $fs /Docs count"; FAIL=1; }
 			umount "$mp"
 		else
 			echo "FAIL  macOS could not mount the $fs image"; FAIL=1
