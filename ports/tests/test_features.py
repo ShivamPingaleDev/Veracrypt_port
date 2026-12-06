@@ -1089,8 +1089,27 @@ class HumanAndMachineFailureTests(unittest.TestCase):
             read("ports/android/app/src/main/java/dev/shivampingale/vcport/MainActivity.kt"),
             "copyFileToUri",
         )
-        self.assertIn("expected <= 0L || copied != expected", copy)
-        self.assertLess(copy.index("input.copyTo"), copy.index("copied != expected"))
+        # Saving never opens the original with a truncating mode first:
+        # file paths go through an atomic staging rename, SAF documents
+        # through the non-truncating "rw" chunk sync (SafeSave).
+        self.assertNotIn('openFileDescriptor(uri, "w")', copy)
+        self.assertIn("SafeSave.replaceFileAtomically", copy)
+        self.assertLess(copy.index('openFileDescriptor(uri, "rw")'), copy.index("SafeSave.syncInPlace"))
+        self.assertLess(copy.index("SafeSave.syncInPlace"), copy.index("streamCopyToUri(src, uri)"))
+        stream = function_body(
+            read("ports/android/app/src/main/java/dev/shivampingale/vcport/MainActivity.kt"),
+            "streamCopyToUri",
+        )
+        self.assertLess(stream.index("copyTo"), stream.index("copied == expected"))
+        safe = read("ports/android/app/src/main/java/dev/shivampingale/vcport/SafeSave.kt")
+        self.assertIn('throw IOException("empty source")', safe)
+        self.assertIn(".vcport-new", safe)
+        self.assertLess(safe.index("out.fd.sync()"), safe.index("staging.renameTo(target)"))
+        sync = safe[safe.index("dstRead: FileChannel, dst: FileChannel"):]
+        # Body first, fsync, headers last, truncate only after that.
+        self.assertLess(sync.index("syncRange(headEnd, tailStart)"), sync.index("syncRange(tailStart, n)"))
+        self.assertLess(sync.index("syncRange(tailStart, n)"), sync.index("syncRange(0L, headEnd)"))
+        self.assertLess(sync.index("syncRange(0L, headEnd)"), sync.index("dst.truncate(n)"))
         wipe = function_body(
             read("ports/android/app/src/main/java/dev/shivampingale/vcport/MainActivity.kt"),
             "saveMountedContainer",
