@@ -1639,7 +1639,17 @@ struct ContentView: View {
     ) {
         let volumes = mountedVolumes
         let saving = !volumes.isEmpty
-        if saving { beginWork("Saving and dismounting…") }
+        if !saving {
+            // Nothing to save: reset now, on main. A deferred reset could land
+            // after the person (or a test) picks the next container and wipe
+            // that new selection.
+            clearMountedVolumeState()
+            wipeSessionFiles()
+            let reported = MountReport.lockStatus(finishStatus, failedLabels: [])
+            completeSessionReset(reported)
+            return
+        }
+        beginWork("Saving and dismounting…")
         // Screen lock and idle can fire as the app leaves the foreground; ask
         // for time so a save to a slow USB drive is not suspended half-way.
         let background = UIApplication.shared.beginBackgroundTask(withName: "vcport-save", expirationHandler: nil)
@@ -1657,7 +1667,7 @@ struct ContentView: View {
             DispatchQueue.main.async {
                 if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
                 clearMountedVolumeState()
-                if saving { endWork() }
+                endWork()
                 wipeSessionFiles()
                 completeSessionReset(reported)
             }
@@ -1669,7 +1679,9 @@ struct ContentView: View {
     /// Hardening.panic after lock. Do not grow a fifth path.
     func closeOpenVolumes(_ reason: String) {
         transferQueue.requestCancel()
-        if volumeHandle != nil || !mountedVolumes.isEmpty {
+        // lockSession resets at once when nothing is mounted and would never
+        // end this work, so only show progress when there is a save to wait on.
+        if !mountedVolumes.isEmpty {
             beginWork(reason)
             VcMobileBridge.setProgress(100, phase: reason)
         }
