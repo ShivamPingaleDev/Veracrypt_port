@@ -39,6 +39,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Native C/C++ host tests under AddressSanitizer + UBSan (+ LeakSanitizer
+  # on Linux). Linux x86_64 with GCC; macOS arm64 with Apple clang runs the
+  # same ARMv8 AES/SHA code the phones use. Apple clang has no LeakSanitizer.
+  # Script: ports/shared/run_native_sanitized.sh (same command locally).
+  # Hardware memory tagging on real phones: ports/docs/MEMORY-TAGGING.md.
+  native-sanitizers:
+    name: native-sanitizers (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64-gcc
+            os: ubuntu-24.04
+            cc: gcc
+            cxx: g++
+          - name: macos-arm64-clang
+            os: macos-latest
+            cc: clang
+            cxx: clang++
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CMake (macOS)
+        if: runner.os == 'macOS'
+        run: command -v cmake || brew install cmake
+      - name: Build and run native tests under ASan/UBSan
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+          VC_SAN_BUILD: ${{ runner.temp }}/vcport-sanitized
+        run: ports/shared/run_native_sanitized.sh
+      - name: Keep sanitizer logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sanitizer-logs-${{ matrix.name }}
+          path: ${{ runner.temp }}/vcport-sanitized/logs
+          if-no-files-found: ignore
+
   # Phone builds do not wait on a separate host-contract job.
   # Each phone job runs its own small Python check, then builds.
   # The full host suite stays local. The phone UI walk stays on a local Mac.
