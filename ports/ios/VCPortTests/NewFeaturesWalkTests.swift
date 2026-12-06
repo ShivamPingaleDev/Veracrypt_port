@@ -130,8 +130,14 @@ final class NewFeaturesWalkTests: XCTestCase {
         }
         let outLong = dir.appendingPathComponent("out-long.txt")
         let outEmoji = dir.appendingPathComponent("out-emoji.jpg")
+        // Swift == compares canonically, but the volume compares bytes. iOS can
+        // hand the file name back decomposed (NFD), so export by the exact
+        // name the listing shows, as the app's own UI does, and record the form.
+        let listed = onMainValue { t.entryNames() }.first { $0 == emojiName } ?? emojiName
+        let nfdOnDisk = listed.unicodeScalars.count != emojiName.unicodeScalars.count
+        print("emoji name listed as \(listed.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")) (decomposed: \(nfdOnDisk))")
         XCTAssertTrue(onMainValue { t.exportNamed(longName, outLong) })
-        XCTAssertTrue(onMainValue { t.exportNamed(emojiName, outEmoji) })
+        XCTAssertTrue(onMainValue { t.exportNamed(listed, outEmoji) }, "export by listed emoji name (decomposed: \(nfdOnDisk))")
         XCTAssertEqual(try? Data(contentsOf: outLong), longBytes)
         XCTAssertEqual(try? Data(contentsOf: outEmoji), emojiBytes)
 
