@@ -162,7 +162,7 @@ When the freeze lifts for user-facing volume features:
 
 ## 10. Quick comparison (our use case only)
 
-| Capability | VC Port 0.3.15 | Arcanum | Disk Decipher |
+| Capability | VC Port 0.3.16 | Arcanum | Disk Decipher |
 | --- | --- | --- | --- |
 | VeraCrypt open/create | Yes | Yes | Yes |
 | FAT/exFAT in container | Yes | Yes | Yes (+ paid ext/NTFS/APFS) |

@@ -1,6 +1,6 @@
 # Code map
 
-Where a change goes in VC Port 0.3.15. The volume bytes are VeraCrypt. The phone code around them is in `ports/`.
+Where a change goes in VC Port 0.3.16. The volume bytes are VeraCrypt. The phone code around them is in `ports/`.
 
 Official `src/` is upstream. Do not edit it for a phone fix. A replacement goes in `ports/overlay/src/`, then `scripts/refresh-overlay.sh`. See [UPSTREAM.md](../UPSTREAM.md).
 
