@@ -25,7 +25,14 @@ object NativeBridge {
         hiddenPassword: String = "",
         hiddenPim: Int = 0
     ): Long
+    /**
+     * Safe from any thread while a copy runs on another: the copy stops at the
+     * next cluster and returns -11, then the volume is flushed and freed. A
+     * second close, or any call with the old handle afterwards, is harmless.
+     */
     external fun closeVolume(handle: Long)
+    /** Panic: close every open volume at once. Returns how many were open. */
+    external fun closeAllVolumes(): Int
     external fun flushVolume(handle: Long)
     external fun volumeSize(handle: Long): Long
     external fun listRoot(handle: Long): Array<String>

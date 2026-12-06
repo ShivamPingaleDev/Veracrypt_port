@@ -783,6 +783,8 @@ int copy_file (VcVolume *v, const Exfat *g, const Found *f, void *buffer, size_t
 	int hops = 0;
 	while (remaining && hops++ < (1 << 24))
 	{
+		if (vc_cancel_requested (v))
+			return VC_ERR_CANCELLED;
 		size_t n = remaining < g->cluster_size ? (size_t) remaining : g->cluster_size;
 		if (read_all (v, cluster_off (g, cluster), chunk.data (), n) != VC_OK)
 			return VC_ERR_IO;
@@ -1137,16 +1139,26 @@ int vc_exfat_import (VcVolume *volume, const char *dest_dir, const char *src_pat
 		vc_progress_set (0, "Copying into volume");
 		while (left)
 		{
+			if (vc_cancel_requested (volume))
+			{
+				/* Closing. No directory entry points at the run yet, so
+				 * releasing it leaves the filesystem as before the copy. */
+				fclose (in);
+				mark_run (volume, &g, first, need, 0);
+				return VC_ERR_CANCELLED;
+			}
 			size_t n = left < g.cluster_size ? (size_t) left : g.cluster_size;
 			memset (chunk.data (), 0, chunk.size ());
 			if (fread (chunk.data (), 1, n, in) != n)
 			{
 				fclose (in);
+				mark_run (volume, &g, first, need, 0);
 				return VC_ERR_IO;
 			}
 			if (write_all (volume, cluster_off (&g, cluster), chunk.data (), g.cluster_size) != VC_OK)
 			{
 				fclose (in);
+				mark_run (volume, &g, first, need, 0);
 				return VC_ERR_IO;
 			}
 			left -= n;
@@ -1338,6 +1350,8 @@ int vc_exfat_wipe_free (VcVolume *volume)
 	uint32_t free_n = 0;
 	for (uint32_t c = 2; c < g.cluster_count + 2; ++c)
 	{
+		if ((c & 1023) == 0 && vc_cancel_requested (volume))
+			return VC_ERR_CANCELLED;
 		int used = 1;
 		rc = bitmap_get (volume, &g, c, &used);
 		if (rc != VC_OK)
@@ -1354,6 +1368,8 @@ int vc_exfat_wipe_free (VcVolume *volume)
 	uint32_t done = 0;
 	for (uint32_t c = 2; c < g.cluster_count + 2; ++c)
 	{
+		if (vc_cancel_requested (volume))
+			return VC_ERR_CANCELLED;
 		int used = 1;
 		rc = bitmap_get (volume, &g, c, &used);
 		if (rc != VC_OK)

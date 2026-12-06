@@ -15,6 +15,9 @@
 #include "vc_mobile.h"
 #include "vc_exfat.h"
 
+/* Before VeraCrypt headers: SharedPtr.h #defines shared_ptr. */
+#include <condition_variable>
+
 #include "Volume/Volume.h"
 #include "Volume/Keyfile.h"
 #include "Volume/EncryptionAlgorithm.h"
@@ -38,6 +41,7 @@
 static int ensure_official_self_test (void);
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <cstdio>
@@ -49,6 +53,7 @@ static int ensure_official_self_test (void);
 #include <string>
 #include <sys/types.h>
 #include <unistd.h>
+#include <unordered_set>
 #include <vector>
 #ifdef __APPLE__
 #include <stdlib.h>
@@ -61,7 +66,108 @@ struct VcVolume
 	shared_ptr <Volume> volume;
 	string path;
 	int read_only;
+	/* One thread at a time works on a volume. Held for a whole public call. */
+	std::recursive_mutex io;
+	/* Guarded by gVolMu. */
+	int inflight = 0;
+	bool closing = false;
+	/* Set by vc_close. Long copy loops stop at the next cluster. */
+	std::atomic <bool> cancel {false};
 };
+
+/* Every handle vc_open returned and vc_close has not finished. A call with a
+ * pointer that is not here is refused before it is dereferenced, so a stale
+ * handle after panic or idle close returns VC_ERR_ARGUMENT, not a crash. */
+static std::mutex gVolMu;
+static std::condition_variable gVolCv;
+static std::unordered_set <VcVolume *> gVols;
+/* Volumes this thread is already inside. Internal helpers call public
+ * functions (vc_read, vc_write, vc_list_dir); those nest without relocking. */
+static thread_local std::vector <VcVolume *> tlHeld;
+
+static bool held_here (VcVolume *v)
+{
+	return std::find (tlHeld.begin (), tlHeld.end (), v) != tlHeld.end ();
+}
+
+namespace {
+/* Entry guard for every public call that takes a VcVolume *. */
+class VolumeUse
+{
+public:
+	explicit VolumeUse (VcVolume *v) : v_ (v), counted_ (false), entered_ (false), rc_ (VC_ERR_ARGUMENT)
+	{
+		if (!v)
+			return;
+		if (held_here (v))
+		{
+			/* Nested call on this thread. The outer guard holds the lock. */
+			rc_ = VC_OK;
+			return;
+		}
+		{
+			std::lock_guard <std::mutex> lock (gVolMu);
+			if (gVols.find (v) == gVols.end ())
+				return;
+			if (v->closing)
+			{
+				rc_ = VC_ERR_CANCELLED;
+				return;
+			}
+			v->inflight++;
+			counted_ = true;
+		}
+		io_ = std::unique_lock <std::recursive_mutex> (v->io);
+		if (v->cancel.load ())
+		{
+			rc_ = VC_ERR_CANCELLED;
+			return;
+		}
+		tlHeld.push_back (v);
+		entered_ = true;
+		rc_ = VC_OK;
+	}
+	~VolumeUse ()
+	{
+		if (entered_)
+		{
+			auto it = std::find (tlHeld.begin (), tlHeld.end (), v_);
+			if (it != tlHeld.end ())
+				tlHeld.erase (it);
+		}
+		if (io_.owns_lock ())
+			io_.unlock ();
+		if (counted_)
+		{
+			std::lock_guard <std::mutex> lock (gVolMu);
+			v_->inflight--;
+			gVolCv.notify_all ();
+		}
+	}
+	bool ok () const { return rc_ == VC_OK; }
+	int rc () const { return rc_; }
+private:
+	VolumeUse (const VolumeUse &);
+	VolumeUse &operator= (const VolumeUse &);
+	VcVolume *v_;
+	bool counted_;
+	bool entered_;
+	int rc_;
+	std::unique_lock <std::recursive_mutex> io_;
+};
+}
+
+#define VC_ENTER(vol, fail) \
+	VolumeUse vcUse_ (vol); \
+	if (!vcUse_.ok ()) \
+		return (fail)
+#define VC_ENTER_RC(vol) VC_ENTER (vol, vcUse_.rc ())
+
+/* Only valid inside a public call (the guard keeps the handle alive). */
+int vc_cancel_requested (VcVolume *volume)
+{
+	return volume && volume->cancel.load () ? 1 : 0;
+}
 
 static std::mutex gWorkerMu;
 static int gWorkerBusy = 0;
@@ -250,6 +356,10 @@ VcVolume *vc_open (const VcOpenOptions *options, int *error)
 		handle->volume = volume;
 		handle->path = options->path;
 		handle->read_only = options->read_only != 0;
+		{
+			std::lock_guard <std::mutex> lock (gVolMu);
+			gVols.insert (handle);
+		}
 		workers.keep ();
 		return handle;
 	}
@@ -273,39 +383,87 @@ VcVolume *vc_open (const VcOpenOptions *options, int *error)
 
 static int fat_flush (VcVolume *volume);
 
-/* Flush metadata, drop the handle, then note the volume closed so idle
- * workers can stop. Copy the cache file back before this. Panic does not. */
+/* Safe from any thread, any number of times, while other threads still use
+ * the volume. Stops new calls, asks running copies and wipes to stop at the
+ * next cluster (they free what they allocated), waits for them to return,
+ * flushes, then frees. A second close waits for the first. Unknown or
+ * already-closed pointers are ignored. Calling it from inside a call on the
+ * same volume (same thread) is refused, since it would wait on itself.
+ * Copy the cache file back after this. Panic does not. */
 void vc_close (VcVolume *volume)
 {
-	if (volume)
-		fat_flush (volume);
+	if (!volume || held_here (volume))
+		return;
+	{
+		std::unique_lock <std::mutex> lock (gVolMu);
+		if (gVols.find (volume) == gVols.end ())
+			return;
+		if (volume->closing)
+		{
+			/* Someone else is closing it. Return once they are done, so the
+			 * caller can copy the cache file back or wipe it safely. */
+			gVolCv.wait (lock, [volume] {
+				return gVols.find (volume) == gVols.end () || !volume->closing;
+			});
+			return;
+		}
+		volume->closing = true;
+		volume->cancel.store (true);
+		gVolCv.wait (lock, [volume] { return volume->inflight == 0; });
+	}
+	/* No call is running and none can start. */
+	fat_flush (volume);
+	{
+		std::lock_guard <std::mutex> lock (gVolMu);
+		gVols.erase (volume);
+		gVolCv.notify_all ();
+	}
 	delete volume;
-	if (volume)
-		workers_note_closed ();
+	workers_note_closed ();
+}
+
+/* Panic. Closes every open volume the same way vc_close does: running
+ * copies and wipes stop at the next cluster, then each volume is flushed
+ * and freed. Returns how many it closed. Safe from any thread. */
+int vc_close_all (void)
+{
+	std::vector <VcVolume *> open;
+	{
+		std::lock_guard <std::mutex> lock (gVolMu);
+		open.assign (gVols.begin (), gVols.end ());
+		/* Signal every copy at once so they unwind in parallel. */
+		for (VcVolume *v : open)
+			v->cancel.store (true);
+	}
+	for (VcVolume *v : open)
+		vc_close (v);
+	return (int) open.size ();
 }
 
 /* Filesystem metadata only, while the handle is still open. Does not copy
  * the container back to the picked URI and does not close. */
 int vc_flush_volume (VcVolume *volume)
 {
-	if (!volume)
-		return VC_ERR_ARGUMENT;
+	VC_ENTER_RC (volume);
 	return fat_flush (volume);
 }
 
 uint64_t vc_size (VcVolume *volume)
 {
-	return volume && volume->volume ? volume->volume->GetSize () : 0;
+	VC_ENTER (volume, 0);
+	return volume->volume ? volume->volume->GetSize () : 0;
 }
 
 uint32_t vc_sector_size (VcVolume *volume)
 {
-	return volume && volume->volume ? (uint32_t) volume->volume->GetSectorSize () : 512;
+	VC_ENTER (volume, 512);
+	return volume->volume ? (uint32_t) volume->volume->GetSectorSize () : 512;
 }
 
 int vc_read (VcVolume *volume, uint64_t offset, void *buffer, size_t size)
 {
-	if (!volume || !volume->volume || !buffer)
+	VC_ENTER_RC (volume);
+	if (!volume->volume || !buffer)
 		return VC_ERR_ARGUMENT;
 	if (size == 0)
 		return VC_OK;
@@ -337,7 +495,8 @@ int vc_read (VcVolume *volume, uint64_t offset, void *buffer, size_t size)
 
 int vc_write (VcVolume *volume, uint64_t offset, const void *buffer, size_t size)
 {
-	if (!volume || !volume->volume || !buffer)
+	VC_ENTER_RC (volume);
+	if (!volume->volume || !buffer)
 		return VC_ERR_ARGUMENT;
 	if (size == 0)
 		return VC_OK;
@@ -812,6 +971,7 @@ int vc_list_dir (VcVolume *volume, const char *path, VcDirEntry *entries, int ma
 
 int vc_list_dir_from (VcVolume *volume, const char *path, VcDirEntry *entries, int max_entries, int skip)
 {
+	VC_ENTER_RC (volume);
 	if (!volume || !entries || max_entries <= 0 || skip < 0)
 		return VC_ERR_ARGUMENT;
 	int ex = vc_exfat_probe (volume);
@@ -870,6 +1030,8 @@ static int fat_copy_file (VcVolume *volume, const VcDirEntry *entry, void *buffe
 	std::vector <uint8_t> chunk (geom.cluster_size);
 	while (remaining && cluster >= 2 && !fat_is_eof (&geom, cluster) && hops++ < VC_FAT_MAX_HOPS)
 	{
+		if (vc_cancel_requested (volume))
+			return VC_ERR_CANCELLED;
 		uint64_t offset = geom.data_offset + (uint64_t) (cluster - 2) * geom.cluster_size;
 		size_t n = remaining < geom.cluster_size ? (size_t) remaining : geom.cluster_size;
 		if (vc_read (volume, offset, &chunk[0], n) != VC_OK)
@@ -905,6 +1067,7 @@ int vc_read_file (VcVolume *volume, const char *path, void *buffer, size_t buffe
 {
 	if (out_size)
 		*out_size = 0;
+	VC_ENTER_RC (volume);
 	if (!volume || !path || !buffer)
 		return VC_ERR_ARGUMENT;
 	int ex = vc_exfat_probe (volume);
@@ -922,6 +1085,7 @@ int vc_read_file (VcVolume *volume, const char *path, void *buffer, size_t buffe
 
 int vc_export_file (VcVolume *volume, const char *path, const char *dest_path)
 {
+	VC_ENTER_RC (volume);
 	if (!volume || !path || !dest_path)
 		return VC_ERR_ARGUMENT;
 	int ex = vc_exfat_probe (volume);
@@ -1488,6 +1652,7 @@ static int fat_remove_dirent (VcVolume *volume, FatGeom *g, uint32_t dirCluster,
  * VC_ERR_MEMORY. The caller flushes and writes the cache container back. */
 int vc_import_file (VcVolume *volume, const char *dest_dir, const char *src_path, const char *dest_name)
 {
+	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
 	if (wr != VC_OK)
 		return wr;
@@ -1580,6 +1745,15 @@ int vc_import_file (VcVolume *volume, const char *dest_dir, const char *src_path
 	vc_progress_set (0, "Copying into volume");
 	for (uint32_t c : chain)
 	{
+		if (vc_cancel_requested (volume))
+		{
+			/* Closing. The file has no directory entry yet, so freeing the
+			 * chain leaves the filesystem as it was before the copy. */
+			fclose (in);
+			fat_free_chain (volume, &geom, chain[0]);
+			fat_flush (volume);
+			return VC_ERR_CANCELLED;
+		}
 		size_t nread = remaining < geom.cluster_size ? (size_t) remaining : geom.cluster_size;
 		if (nread < geom.cluster_size)
 			memset (chunk.data (), 0, chunk.size ());
@@ -1593,6 +1767,7 @@ int vc_import_file (VcVolume *volume, const char *dest_dir, const char *src_path
 		if (vc_write (volume, pos, chunk.data (), chunk.size ()) != VC_OK)
 		{
 			fclose (in);
+			fat_free_chain (volume, &geom, chain[0]);
 			return VC_ERR_IO;
 		}
 		remaining -= nread;
@@ -1614,6 +1789,7 @@ int vc_import_file (VcVolume *volume, const char *dest_dir, const char *src_path
 
 int vc_delete_file (VcVolume *volume, const char *path)
 {
+	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
 	if (wr != VC_OK)
 		return wr;
@@ -1652,6 +1828,7 @@ int vc_delete_file (VcVolume *volume, const char *path)
 
 int vc_mkdir (VcVolume *volume, const char *parent_dir, const char *name)
 {
+	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
 	if (wr != VC_OK)
 		return wr;
@@ -1711,6 +1888,7 @@ int vc_mkdir (VcVolume *volume, const char *parent_dir, const char *name)
 
 int vc_rmdir (VcVolume *volume, const char *path)
 {
+	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
 	if (wr != VC_OK)
 		return wr;
@@ -1760,6 +1938,7 @@ int vc_rmdir (VcVolume *volume, const char *path)
 
 int vc_rename (VcVolume *volume, const char *path, const char *new_name)
 {
+	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
 	if (wr != VC_OK)
 		return wr;
@@ -1812,6 +1991,7 @@ int vc_rename (VcVolume *volume, const char *path, const char *new_name)
 
 int vc_wipe_free_space (VcVolume *volume)
 {
+	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
 	if (wr != VC_OK)
 		return wr;
@@ -1830,6 +2010,8 @@ int vc_wipe_free_space (VcVolume *volume)
 	uint32_t free_n = 0;
 	for (uint32_t c = 2; c <= maxc; ++c)
 	{
+		if ((c & 1023) == 0 && vc_cancel_requested (volume))
+			return VC_ERR_CANCELLED;
 		if (fat_next (volume, &geom, c) == 0)
 			++free_n;
 	}
@@ -1841,6 +2023,12 @@ int vc_wipe_free_space (VcVolume *volume)
 	uint32_t done = 0;
 	for (uint32_t c = 2; c <= maxc; ++c)
 	{
+		if (vc_cancel_requested (volume))
+		{
+			/* Free clusters only. Stopping early leaves nothing to undo. */
+			fat_flush (volume);
+			return VC_ERR_CANCELLED;
+		}
 		if (fat_next (volume, &geom, c) != 0)
 			continue;
 		uint64_t pos = geom.data_offset + (uint64_t) (c - 2) * geom.cluster_size;
@@ -2626,6 +2814,7 @@ int vc_generate_keyfile (const char *path, size_t size)
 
 int vc_volume_info (VcVolume *volume, char *out, size_t out_size)
 {
+	VC_ENTER_RC (volume);
 	if (!volume || !volume->volume || !out || out_size < 8)
 		return VC_ERR_ARGUMENT;
 	try
@@ -2661,6 +2850,7 @@ int vc_volume_info (VcVolume *volume, char *out, size_t out_size)
 
 int vc_protection_triggered (VcVolume *volume)
 {
+	VC_ENTER (volume, 0);
 	if (!volume || !volume->volume)
 		return 0;
 	return volume->volume->IsHiddenVolumeProtectionTriggered () ? 1 : 0;

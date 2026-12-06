@@ -28,7 +28,10 @@ enum VcError
 	VC_ERR_MEMORY = -5,
 	VC_ERR_UNSUPPORTED = -6,
 	/* Official algorithm self-test failed. Open and create refuse. */
-	VC_ERR_SELFTEST = -7
+	VC_ERR_SELFTEST = -7,
+	/* The volume is closing (panic, screen lock, idle, dismount). A copy
+	 * or wipe stopped at a cluster boundary and freed what it allocated. */
+	VC_ERR_CANCELLED = -11
 	/* Predictable degradation. The same code always does the same thing.
 	 *  0  OK. The operation finished.
 	 * -1  IO. Stay on the current screen. Nothing new is mounted.
@@ -42,6 +45,8 @@ enum VcError
 	 * -8  Open aborted after unlock. The volume is closed.
 	 * -9  Create aborted. The incomplete file is discarded.
 	 * -10 Hidden protection. The outer volume stays mounted and writes stop.
+	 * -11 CANCELLED. The volume closed under the call. Nothing half-written
+	 *     is left in the filesystem. Treat the handle as gone.
 	 */
 };
 
@@ -105,7 +110,12 @@ int vc_create_volume (const VcCreateOptions *options);
 void vc_entropy_reset (void);
 void vc_entropy_add (const void *data, size_t size);
 int vc_entropy_percent (void);
+/* Thread-safe. Waits for calls running on other threads (copies and wipes
+ * are cancelled at the next cluster), then frees. Later calls with the same
+ * pointer return VC_ERR_ARGUMENT instead of touching freed memory. */
 void vc_close (VcVolume *volume);
+/* Panic: vc_close on every open volume. Returns how many were closed. */
+int vc_close_all (void);
 int vc_flush_volume (VcVolume *volume);
 uint64_t vc_size (VcVolume *volume);
 uint32_t vc_sector_size (VcVolume *volume);
