@@ -18,6 +18,7 @@
 #include <string>
 #include <unistd.h>
 #include <vector>
+#include "vc_secure_vec.h"
 
 namespace
 {
@@ -139,7 +140,7 @@ int bitmap_set (VcVolume *v, const Exfat *g, uint32_t cluster, int used)
 	return write_all (v, off, &b, 1);
 }
 
-int load_chain (VcVolume *v, const Exfat *g, uint32_t start, uint64_t bytes, int no_fat, std::vector<uint8_t> &out)
+int load_chain (VcVolume *v, const Exfat *g, uint32_t start, uint64_t bytes, int no_fat, vc_bytes &out)
 {
 	out.clear ();
 	if (start < 2 || bytes == 0)
@@ -254,7 +255,7 @@ int mark_run (VcVolume *v, const Exfat *g, uint32_t first, uint32_t count, int u
 	return VC_OK;
 }
 
-int load_root_dir (VcVolume *v, const Exfat *g, std::vector<uint8_t> &dir)
+int load_root_dir (VcVolume *v, const Exfat *g, vc_bytes &dir)
 {
 	/* Root is FAT-chained. Read until a zero type in the last cluster, cap 8 MiB. */
 	dir.clear ();
@@ -274,7 +275,7 @@ int load_root_dir (VcVolume *v, const Exfat *g, std::vector<uint8_t> &dir)
 	return dir.empty () ? VC_ERR_FORMAT : VC_OK;
 }
 
-int save_root_prefix (VcVolume *v, const Exfat *g, const std::vector<uint8_t> &dir)
+int save_root_prefix (VcVolume *v, const Exfat *g, const vc_bytes &dir)
 {
 	uint32_t cluster = g->root_cluster;
 	size_t off = 0;
@@ -283,7 +284,7 @@ int save_root_prefix (VcVolume *v, const Exfat *g, const std::vector<uint8_t> &d
 		size_t n = g->cluster_size;
 		if (off + n > dir.size ())
 			n = dir.size () - off;
-		std::vector<uint8_t> chunk (g->cluster_size, 0);
+		vc_bytes chunk (g->cluster_size, 0);
 		memcpy (chunk.data (), &dir[off], n);
 		if (write_all (v, cluster_off (g, cluster), chunk.data (), g->cluster_size) != VC_OK)
 			return VC_ERR_IO;
@@ -313,7 +314,7 @@ int save_root_prefix (VcVolume *v, const Exfat *g, const std::vector<uint8_t> &d
 
 int parse_boot (VcVolume *v, Exfat *g)
 {
-	std::vector<uint8_t> boot (512);
+	vc_bytes boot (512);
 	if (read_all (v, 0, boot.data (), 512) != VC_OK)
 		return VC_ERR_IO;
 	if (memcmp (&boot[3], "EXFAT   ", 8) != 0)
@@ -337,7 +338,7 @@ int parse_boot (VcVolume *v, Exfat *g)
 	g->bitmap_cluster = 0;
 	g->bitmap_bytes = 0;
 
-	std::vector<uint8_t> dir;
+	vc_bytes dir;
 	int rc = load_root_dir (v, g, dir);
 	if (rc != VC_OK)
 		return rc;
@@ -655,7 +656,7 @@ int find_path (VcVolume *v, const Exfat *g, const char *path, Found *out)
 		return VC_ERR_ARGUMENT;
 	if (strstr (path, ".."))
 		return VC_ERR_ARGUMENT;
-	std::vector<uint8_t> dir;
+	vc_bytes dir;
 	int rc = load_root_dir (v, g, dir);
 	if (rc != VC_OK)
 		return rc;
@@ -724,7 +725,7 @@ void build_file_set (uint8_t *set, size_t set_bytes, const uint16_t *name, size_
 	put16 (set + 2, set_checksum (set, set_bytes));
 }
 
-int insert_set (VcVolume *v, const Exfat *g, std::vector<uint8_t> &dir, const uint8_t *set, size_t set_bytes,
+int insert_set (VcVolume *v, const Exfat *g, vc_bytes &dir, const uint8_t *set, size_t set_bytes,
 	const Found *into = nullptr)
 {
 	size_t slot = dir.size ();
@@ -779,7 +780,7 @@ int copy_file (VcVolume *v, const Exfat *g, const Found *f, void *buffer, size_t
 		return VC_ERR_FORMAT;
 	uint32_t cluster = f->entry.first_cluster;
 	size_t written = 0;
-	std::vector<uint8_t> chunk (g->cluster_size);
+	vc_bytes chunk (g->cluster_size);
 	int hops = 0;
 	while (remaining && hops++ < (1 << 24))
 	{
@@ -912,7 +913,7 @@ int vc_exfat_format (VcVolume *volume, uint64_t data_bytes)
 	uint32_t upcase_cluster = bitmap_cluster + bitmap_clusters;
 	uint32_t root_cluster = upcase_cluster + upcase_clusters;
 
-	std::vector<uint8_t> boot (12 * 512, 0);
+	vc_bytes boot (12 * 512, 0);
 	boot[0] = 0xEB;
 	boot[1] = 0x76;
 	boot[2] = 0x90;
@@ -949,7 +950,7 @@ int vc_exfat_format (VcVolume *volume, uint64_t data_bytes)
 	if (write_all (volume, 12 * 512, boot.data (), boot.size ()) != VC_OK)
 		return VC_ERR_IO;
 
-	std::vector<uint8_t> fat ((size_t) fat_len * bps, 0);
+	vc_bytes fat ((size_t) fat_len * bps, 0);
 	put32 (&fat[0], 0xFFFFFFF8u);
 	put32 (&fat[4], 0xFFFFFFFFu);
 	auto chain = [&] (uint32_t first, uint32_t count)
@@ -967,13 +968,13 @@ int vc_exfat_format (VcVolume *volume, uint64_t data_bytes)
 		return VC_ERR_IO;
 
 	uint64_t heap_off = (uint64_t) heap_sec * bps;
-	std::vector<uint8_t> bitmap ((size_t) bitmap_clusters * cluster_size, 0);
+	vc_bytes bitmap ((size_t) bitmap_clusters * cluster_size, 0);
 	for (uint32_t c = 0; c < used; ++c)
 		bitmap[c / 8] = (uint8_t) (bitmap[c / 8] | (1u << (c % 8)));
 	if (write_all (volume, heap_off + (uint64_t) (bitmap_cluster - 2) * cluster_size, bitmap.data (), bitmap.size ()) != VC_OK)
 		return VC_ERR_IO;
 
-	std::vector<uint8_t> up ((size_t) upcase_clusters * cluster_size, 0);
+	vc_bytes up ((size_t) upcase_clusters * cluster_size, 0);
 	for (uint32_t i = 0; i < 65536; ++i)
 		put16 (&up[i * 2], upcase16 ((uint16_t) i));
 	uint32_t up_sum = 0;
@@ -982,7 +983,7 @@ int vc_exfat_format (VcVolume *volume, uint64_t data_bytes)
 	if (write_all (volume, heap_off + (uint64_t) (upcase_cluster - 2) * cluster_size, up.data (), up.size ()) != VC_OK)
 		return VC_ERR_IO;
 
-	std::vector<uint8_t> root (cluster_size, 0);
+	vc_bytes root (cluster_size, 0);
 	root[0] = 0x81;
 	put32 (&root[20], bitmap_cluster);
 	put64 (&root[24], bitmap_bytes);
@@ -1010,7 +1011,7 @@ int vc_exfat_list_dir_from (VcVolume *volume, const char *path, VcDirEntry *entr
 	int rc = load_geom (volume, &g);
 	if (rc != VC_OK)
 		return rc;
-	std::vector<uint8_t> dir;
+	vc_bytes dir;
 	if (is_root (path))
 		rc = load_root_dir (volume, &g, dir);
 	else
@@ -1083,7 +1084,7 @@ int vc_exfat_import (VcVolume *volume, const char *dest_dir, const char *src_pat
 		return rc;
 
 	Found parent = {};
-	std::vector<uint8_t> dir;
+	vc_bytes dir;
 	const int in_root = is_root (dest_dir);
 	if (in_root)
 		rc = load_root_dir (volume, &g, dir);
@@ -1133,7 +1134,7 @@ int vc_exfat_import (VcVolume *volume, const char *dest_dir, const char *src_pat
 			fclose (in);
 			return rc;
 		}
-		std::vector<uint8_t> chunk (g.cluster_size);
+		vc_bytes chunk (g.cluster_size);
 		uint64_t left = size;
 		uint32_t cluster = first;
 		vc_progress_set (0, "Copying into volume");
@@ -1175,7 +1176,7 @@ int vc_exfat_import (VcVolume *volume, const char *dest_dir, const char *src_pat
 		return VC_ERR_ARGUMENT;
 	uint8_t name_entries = (uint8_t) ((nlen + 14) / 15);
 	size_t set_bytes = 32u * (2u + name_entries);
-	std::vector<uint8_t> set (set_bytes);
+	vc_bytes set (set_bytes);
 	build_file_set (set.data (), set_bytes, name16, nlen, 0, first, size, 1);
 	return insert_set (volume, &g, dir, set.data (), set_bytes, in_root ? nullptr : &parent);
 }
@@ -1197,7 +1198,7 @@ int vc_exfat_delete (VcVolume *volume, const char *path)
 	if (rc != VC_OK)
 		return rc;
 	Found into = {};
-	std::vector<uint8_t> dir;
+	vc_bytes dir;
 	const int in_root = is_root (parent);
 	if (in_root)
 		rc = load_root_dir (volume, &g, dir);
@@ -1242,7 +1243,7 @@ int vc_exfat_mkdir (VcVolume *volume, const char *parent_dir, const char *name)
 	int rc = load_geom (volume, &g);
 	if (rc != VC_OK)
 		return rc;
-	std::vector<uint8_t> dir;
+	vc_bytes dir;
 	rc = load_root_dir (volume, &g, dir);
 	if (rc != VC_OK)
 		return rc;
@@ -1256,14 +1257,14 @@ int vc_exfat_mkdir (VcVolume *volume, const char *parent_dir, const char *name)
 	rc = mark_run (volume, &g, first, 1, 1);
 	if (rc != VC_OK)
 		return rc;
-	std::vector<uint8_t> empty (g.cluster_size, 0);
+	vc_bytes empty (g.cluster_size, 0);
 	if (write_all (volume, cluster_off (&g, first), empty.data (), empty.size ()) != VC_OK)
 		return VC_ERR_IO;
 	uint16_t name16[256];
 	size_t nlen = utf8_to_utf16 (name, name16, 256);
 	uint8_t name_entries = (uint8_t) ((nlen + 14) / 15);
 	size_t set_bytes = 32u * (2u + name_entries);
-	std::vector<uint8_t> set (set_bytes);
+	vc_bytes set (set_bytes);
 	build_file_set (set.data (), set_bytes, name16, nlen, 1, first, g.cluster_size, 1);
 	return insert_set (volume, &g, dir, set.data (), set_bytes);
 }
@@ -1282,7 +1283,7 @@ int vc_exfat_rmdir (VcVolume *volume, const char *path)
 		return VC_ERR_UNSUPPORTED;
 	if (hit.entry.first_cluster >= 2)
 	{
-		std::vector<uint8_t> child;
+		vc_bytes child;
 		rc = load_chain (volume, &g, hit.entry.first_cluster, hit.entry.size, hit.no_fat, child);
 		if (rc != VC_OK)
 			return rc;
@@ -1300,7 +1301,7 @@ int vc_exfat_rmdir (VcVolume *volume, const char *path)
 		if (rc != VC_OK)
 			return rc;
 	}
-	std::vector<uint8_t> dir;
+	vc_bytes dir;
 	rc = load_root_dir (volume, &g, dir);
 	if (rc != VC_OK)
 		return rc;
@@ -1321,7 +1322,7 @@ int vc_exfat_rename (VcVolume *volume, const char *path, const char *new_name)
 	rc = find_path (volume, &g, path, &hit);
 	if (rc != VC_OK)
 		return rc;
-	std::vector<uint8_t> dir;
+	vc_bytes dir;
 	rc = load_root_dir (volume, &g, dir);
 	if (rc != VC_OK)
 		return rc;
@@ -1334,7 +1335,7 @@ int vc_exfat_rename (VcVolume *volume, const char *path, const char *new_name)
 	size_t nlen = utf8_to_utf16 (new_name, name16, 256);
 	uint8_t name_entries = (uint8_t) ((nlen + 14) / 15);
 	size_t set_bytes = 32u * (2u + name_entries);
-	std::vector<uint8_t> set (set_bytes);
+	vc_bytes set (set_bytes);
 	build_file_set (set.data (), set_bytes, name16, nlen, hit.entry.is_dir,
 		hit.entry.first_cluster, hit.entry.size, hit.no_fat);
 	return insert_set (volume, &g, dir, set.data (), set_bytes);
@@ -1346,7 +1347,7 @@ int vc_exfat_wipe_free (VcVolume *volume)
 	int rc = load_geom (volume, &g);
 	if (rc != VC_OK)
 		return rc;
-	std::vector<uint8_t> z (g.cluster_size, 0);
+	vc_bytes z (g.cluster_size, 0);
 	uint32_t free_n = 0;
 	for (uint32_t c = 2; c < g.cluster_count + 2; ++c)
 	{

@@ -134,6 +134,10 @@ struct ContentView: View {
                 )
                     .transition(.opacity)
             }
+            if scenePhase != .active {
+                // iOS saves an app-switcher snapshot to disk. Cover file names first.
+                PrivacyCover()
+            }
         }
         .task(id: busy) {
             guard busy else { return }
@@ -1572,10 +1576,14 @@ struct ContentView: View {
         lockSession(finishStatus: reason)
     }
 
+    /// Fast order: stop copies, close volumes (keys leave RAM), clear typed
+    /// secrets and Face ID factors, then unlink leftovers. Zero overwrite of
+    /// leftovers runs on a background queue after this returns. No copy back
+    /// to the picked file: unsaved changes are dropped on purpose.
     func panicWipe() {
         transferQueue.requestCancel()
+        closeAllForPanic()
         clearTransferQueue()
-        closeVolume()
         password = ""
         holdLock = false
         createPassword = ""
@@ -1588,21 +1596,35 @@ struct ContentView: View {
         hiddenProtectPim = "0"
         entries = []
         dirPath = ""
-        lastPlain = []
-        wipeSessionFiles()
-        SensitivePaste.forget()
-        let tmp = FileManager.default.temporaryDirectory
-        if let files = try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) {
-            for url in files {
-                wipeFile(url)
-            }
-        }
-        status = "Panic wipe complete. Cache and clipboard leftovers are gone."
+        // Issue #66: drop every picked factor and the selected container, and
+        // give back their security-scoped grants, so the next Open or Create
+        // cannot reuse keyfiles the person did not pick again.
+        let picked = keyfileURLs + hiddenKeyfileURLs + headerKeyfileURLs + basketURLs +
+            [containerURL, pendingCreateURL].compactMap { $0 }
+        picked.forEach { $0.stopAccessingSecurityScopedResource() }
+        keyfileURLs = []
+        hiddenKeyfileURLs = []
         basketURLs = []
         basketHashes = [:]
-        hiddenKeyfileURLs = []
+        containerURL = nil
+        pendingCreateURL = nil
+        incomingFile = nil
         clearMountOptions()
         forgetUnlock()
+        SensitivePaste.forget()
+        BiometricStore.deleteAll()
+        previewItem = nil
+        InAppPreview.wipe()
+        lastPlain.forEach { PanicShred.shredOne($0) }
+        lastPlain = []
+        PanicShred.sweepLeftovers()
+        status = "Panic wipe complete. Volumes closed. Cache, clipboard, and leftovers are gone."
+    }
+
+    /// The one place panic closes every volume. Close waits for or cancels a
+    /// running copy once the per-volume lock lands in native code.
+    func closeAllForPanic() {
+        closeVolume()
     }
 
     func startInAppPreview() {

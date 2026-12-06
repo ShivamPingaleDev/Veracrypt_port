@@ -19,7 +19,7 @@ on:
     tags:
       - 'v*'
   pull_request:
-    branches: [master]
+    branches: [master, test_before]
     paths:
       - 'ports/**'
       - 'src/Crypto/**'
