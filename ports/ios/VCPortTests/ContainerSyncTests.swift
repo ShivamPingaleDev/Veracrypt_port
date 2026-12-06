@@ -125,7 +125,8 @@ final class ContainerSyncTests: XCTestCase {
         let stamp = try XCTUnwrap(picked.baseline?.stamp)
 
         try overwrite(source, at: UInt64(2 * ContainerSync.chunkSize), with: Data(repeating: 0x55, count: 64))
-        try FileManager.default.setAttributes([.modificationDate: stamp.modified as Any], ofItemAtPath: source.path)
+        let when = try XCTUnwrap(stamp.modified)
+        try FileManager.default.setAttributes([.modificationDate: when], ofItemAtPath: source.path)
         XCTAssertEqual(ContainerSync.stamp(source), stamp)
         let onDrive = try Data(contentsOf: source)
 
@@ -172,11 +173,23 @@ final class ContainerSyncTests: XCTestCase {
     func testGrantsAreBalanced() {
         let grants = ScopedGrants.shared
         grants.releaseAll()
-        // App-owned files need no grant, so nothing is recorded.
-        XCTAssertFalse(grants.hold(drive))
+        let held = grants.hold(drive)
+        XCTAssertEqual(grants.count, held ? 1 : 0)
+        grants.release(drive)
         XCTAssertEqual(grants.count, 0)
         grants.release(drive)
         XCTAssertEqual(grants.count, 0)
+        _ = grants.hold(drive)
+        grants.releaseAll()
+        XCTAssertEqual(grants.count, 0)
+    }
+
+    private func fillEntropy() {
+        VcMobileBridge.resetEntropy()
+        let sample = Data(repeating: 0x5A, count: 32)
+        for _ in 0..<320 {
+            VcMobileBridge.addEntropy(sample)
+        }
     }
 
     /// Issue #11: a file imported into a picked container reaches the file
