@@ -1265,19 +1265,32 @@ int vc_exfat_delete (VcVolume *volume, const char *path)
 
 int vc_exfat_mkdir (VcVolume *volume, const char *parent_dir, const char *name)
 {
-	if (!is_root (parent_dir) || name_bad (name))
+	if (!parent_dir || name_bad (name))
 		return VC_ERR_ARGUMENT;
 	Exfat g;
 	int rc = load_geom (volume, &g);
 	if (rc != VC_OK)
 		return rc;
+	/* Any folder, not only the root: load the folder that will hold `name`
+	 * the same way import does. */
+	std::string child = parent_dir;
+	while (!child.empty () && child.back () == '/')
+		child.pop_back ();
+	child += "/";
+	child += name;
+	Found into;
 	vc_bytes dir;
-	rc = load_root_dir (volume, &g, dir);
+	rc = load_parent (volume, &g, child.c_str (), &into, dir);
 	if (rc != VC_OK)
 		return rc;
+	const int in_root = into.entry.first_cluster < 2;
 	Found exists;
 	if (find_in_dir (dir.data (), dir.size (), name, &exists) == VC_OK)
 		return VC_ERR_FORMAT;
+	uint16_t name16[256];
+	size_t nlen = utf8_to_utf16 (name, name16, 256);
+	if (nlen == 0)
+		return VC_ERR_ARGUMENT;
 	uint32_t first = 0;
 	rc = find_run (volume, &g, 1, &first);
 	if (rc != VC_OK)
@@ -1287,14 +1300,18 @@ int vc_exfat_mkdir (VcVolume *volume, const char *parent_dir, const char *name)
 		return rc;
 	vc_bytes empty (g.cluster_size, 0);
 	if (write_all (volume, cluster_off (&g, first), empty.data (), empty.size ()) != VC_OK)
+	{
+		free_clusters (volume, &g, first, g.cluster_size, 1);
 		return VC_ERR_IO;
-	uint16_t name16[256];
-	size_t nlen = utf8_to_utf16 (name, name16, 256);
+	}
 	uint8_t name_entries = (uint8_t) ((nlen + 14) / 15);
 	size_t set_bytes = 32u * (2u + name_entries);
 	vc_bytes set (set_bytes);
 	build_file_set (set.data (), set_bytes, name16, nlen, 1, first, g.cluster_size, 1);
-	return insert_set (volume, &g, dir, set.data (), set_bytes);
+	rc = insert_set (volume, &g, dir, set.data (), set_bytes, in_root ? nullptr : &into);
+	if (rc != VC_OK)
+		free_clusters (volume, &g, first, g.cluster_size, 1); /* no entry names this cluster */
+	return rc;
 }
 
 int vc_exfat_rmdir (VcVolume *volume, const char *path)

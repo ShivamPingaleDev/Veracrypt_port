@@ -361,6 +361,43 @@ static void test_non_bmp_names (const char *fs)
 	unlink (vol.c_str ());
 }
 
+/* exFAT mkdir used to accept only the root (VC_ERR_ARGUMENT for /Docs/Inner),
+ * while FAT and exFAT import already worked in any folder. */
+static void test_exfat_nested_mkdir (void)
+{
+	printf ("\nexFAT mkdir inside a folder\n");
+	std::string vol = temp_path ("exmk");
+	expect (create (vol, "exFAT", 16ull << 20, 0) == VC_OK, "create exFAT volume");
+	VcVolume *v = open_vol (vol);
+	expect (v != nullptr, "open volume");
+	if (!v)
+		return;
+	std::string a = make_src ("deep-payload\n");
+	expect (vc_mkdir (v, "/", "Docs") == VC_OK, "mkdir /Docs");
+	expect (vc_mkdir (v, "/Docs", "Inner") == VC_OK, "mkdir /Docs/Inner");
+	expect (vc_mkdir (v, "Docs/Inner", "Deep") == VC_OK, "mkdir Docs/Inner/Deep (no leading slash)");
+	expect (vc_mkdir (v, "/Docs", "Inner") == VC_ERR_FORMAT, "duplicate nested mkdir refused");
+	expect (vc_mkdir (v, "/Missing", "X") != VC_OK, "mkdir under a missing folder fails");
+	expect (vc_import_file (v, "/Docs/Inner/Deep", a.c_str (), "f.txt") == VC_OK, "import three levels down");
+	vc_close (v);
+
+	v = open_vol (vol);
+	expect (v != nullptr, "reopen volume");
+	if (!v)
+		return;
+	expect (has (list (v, "/"), "Docs") && list (v, "/").size () == 1, "root holds only Docs");
+	expect (has (list (v, "/Docs"), "Inner"), "Inner listed in /Docs");
+	expect (has (list (v, "/Docs/Inner"), "Deep"), "Deep listed in /Docs/Inner");
+	expect (read_file (v, "/Docs/Inner/Deep/f.txt") == "deep-payload\n", "file three levels down intact");
+	expect (vc_rmdir (v, "/Docs/Inner/Deep") != VC_OK, "non-empty folder not removed");
+	expect (vc_delete_file (v, "/Docs/Inner/Deep/f.txt") == VC_OK, "delete deep file");
+	expect (vc_rmdir (v, "/Docs/Inner/Deep") == VC_OK, "rmdir now-empty Deep");
+	expect (!has (list (v, "/Docs/Inner"), "Deep"), "Deep gone");
+	vc_close (v);
+	unlink (a.c_str ());
+	unlink (vol.c_str ());
+}
+
 int main ()
 {
 	printf ("VC Port filesystem and header integrity\n");
@@ -371,6 +408,7 @@ int main ()
 	test_nested_header_restore ();
 	test_non_bmp_names ("FAT");
 	test_non_bmp_names ("exFAT");
+	test_exfat_nested_mkdir ();
 	printf ("\n%d passed, %d failed\n", gPass, gFail);
 	return gFail ? 1 : 0;
 }
