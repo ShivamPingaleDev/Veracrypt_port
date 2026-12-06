@@ -709,7 +709,7 @@ class AndroidHighThreatTests(unittest.TestCase):
         main = read_android_ui()
         view = read_ios_ui()
         android_save = main.split("private fun saveMountedContainer")[1].split("private fun saveAllMountedSync")[0]
-        self.assertIn("copyFileToUri", android_save)
+        self.assertIn("saveCacheToUri", android_save)
         android = main.split("private fun dismountMountedAt")[1].split("private fun closeMountedVolume")[0]
         self.assertIn("Saving and dismounting", android)
         self.assertIn("saveMountedContainer", android)
@@ -845,6 +845,41 @@ class AndroidHighThreatTests(unittest.TestCase):
         self.assertIn("VCPortEnableInAppPreview", read("ports/ios/VCPort/Info.plist"))
         self.assertIn("previewTextFromVolumeAndUsbSlot", read("ports/android/app/src/androidTest/java/dev/shivampingale/vcport/InAppPreviewTest.kt"))
         self.assertIn("testPreviewTextFromVolume", read("ports/ios/VCPortTests/InAppPreviewTests.swift"))
+
+    def test_android_usb_unplug_flush_and_save_guard(self) -> None:
+        base = "ports/android/app/src/main/java/dev/shivampingale/vcport/"
+        msc = read(base + "UsbMassStorage.kt")
+        store = read(base + "OtgBlockStore.kt")
+        parts = read(base + "OtgPartitions.kt")
+        main = read(base + "MainActivity.kt")
+        usb = read(base + "OtgUsb.kt")
+        save = read(base + "SafeSave.kt")
+        # #19: bounded block sizes, 16-byte commands for big disks, checked math.
+        self.assertIn("SUPPORTED_BLOCK_SIZES = setOf(512, 1024, 2048, 4096)", msc)
+        self.assertIn("SA_READ_CAPACITY_16", msc)
+        self.assertIn("OP_READ_16", msc)
+        self.assertIn("OP_SYNCHRONIZE_CACHE_10", msc)
+        self.assertIn("MAX_GPT_ENTRIES = 128", parts)
+        self.assertIn("multiplyExact", parts)
+        # Slots drain IO before close, and fail fast after unplug.
+        self.assertIn("drainTimeoutMs", store)
+        self.assertIn("fun markDeviceGone", store)
+        self.assertIn("fun nativeFlush", store)
+        self.assertIn("ACTION_USB_DEVICE_DETACHED", usb)
+        self.assertIn("onUsbDeviceLost", main)
+        self.assertIn("recheckUsbSlots()", main)
+        self.assertIn("forgetUsbDevices()", main)
+        # Native: File::Flush reaches the stick; JNI threads detach (#56).
+        self.assertIn("vc_otg_flush", read("ports/overlay/src/Platform/Unix/File.cpp"))
+        self.assertIn("DetachCurrentThread", read("ports/shared/android_jni.cpp"))
+        self.assertIn("phase 11b stick unplugged mid-write", read("ports/shared/test_otg_usb_main.cpp"))
+        # SAF save-back refuses a source changed elsewhere and keeps unsaved work.
+        self.assertIn("class SourceChangedException", save)
+        self.assertIn("SaveBack.CHANGED", main)
+        self.assertIn("unsaved_retry", main)
+        # No trace: no persisted grants or source fingerprints.
+        self.assertNotIn("takePersistableUriPermission", main)
+        self.assertNotIn("getSharedPreferences", store + msc)
 
     def test_otg_merge_switches_are_modular(self) -> None:
         cmake = read("ports/shared/CMakeLists.txt")

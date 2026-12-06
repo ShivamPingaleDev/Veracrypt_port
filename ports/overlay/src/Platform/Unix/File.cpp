@@ -113,7 +113,16 @@ namespace VeraCrypt
 	{
 		if_debug (ValidateState());
 		if (vc_otg_is_fd (FileHandle))
+		{
+			/* SYNCHRONIZE CACHE on the stick. A failure (unplugged, I/O
+			 * error) must reach the caller, the same as a failed fsync. */
+			if (vc_otg_flush (vc_otg_slot_from_fd (FileHandle)) != 0)
+			{
+				errno = EIO;
+				throw SystemException (SRC_POS, wstring (Path));
+			}
 			return;
+		}
 		throw_sys_sub_if (fsync (FileHandle) != 0, wstring (Path));
 	}
 

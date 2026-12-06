@@ -1451,6 +1451,9 @@ static int fat_flush (VcVolume *volume)
 	}
 	catch (...)
 	{
+		/* fsync or USB SYNCHRONIZE CACHE failed: the last writes may not be
+		 * on the medium. Say so instead of reporting success. */
+		return VC_ERR_IO;
 	}
 	return VC_OK;
 }

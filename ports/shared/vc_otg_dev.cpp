@@ -96,6 +96,15 @@ int vc_otg_sector_size (int slot)
 	return n > 0 ? n : 512;
 }
 
+int vc_otg_flush (int slot)
+{
+	if (slot < 0 || slot >= VC_OTG_MAX_SLOTS)
+		return -1;
+	if (!g_backend.flush)
+		return 0;
+	return g_backend.flush (slot) == 0 ? 0 : -1;
+}
+
 void vc_otg_seek (int slot, uint64_t position)
 {
 	if (slot < 0 || slot >= VC_OTG_MAX_SLOTS)

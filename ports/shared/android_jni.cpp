@@ -120,6 +120,20 @@ static jmethodID g_otg_write = nullptr;
 static jmethodID g_otg_size = nullptr;
 static jmethodID g_otg_sector = nullptr;
 static jmethodID g_otg_ready = nullptr;
+static jmethodID g_otg_flush = nullptr;
+
+/* A native thread that this file attached to the JVM is detached again when
+ * it exits (#56). Threads Java started are never detached here. */
+struct OtgThreadAttach
+{
+	bool attached = false;
+	~OtgThreadAttach ()
+	{
+		if (attached && g_otg_vm)
+			g_otg_vm->DetachCurrentThread ();
+	}
+};
+static thread_local OtgThreadAttach g_otg_attach;
 
 static JNIEnv *otg_env()
 {
@@ -129,7 +143,10 @@ static JNIEnv *otg_env()
 	if (g_otg_vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) == JNI_OK)
 		return env;
 	if (g_otg_vm->AttachCurrentThread(&env, nullptr) == 0)
+	{
+		g_otg_attach.attached = true;
 		return env;
+	}
 	return nullptr;
 }
 
@@ -199,6 +216,20 @@ static int otg_sector_size(int slot)
 		return 512;
 	}
 	return n;
+}
+
+static int otg_flush(int slot)
+{
+	JNIEnv *env = otg_env();
+	if (!env || !g_otg_class || !g_otg_flush)
+		return -1;
+	jint rc = env->CallStaticIntMethod(g_otg_class, g_otg_flush, slot);
+	if (env->ExceptionCheck())
+	{
+		env->ExceptionClear();
+		return -1;
+	}
+	return rc == 0 ? 0 : -1;
 }
 
 static int otg_ready(int slot)
@@ -811,12 +842,16 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *)
 			g_otg_size = env->GetStaticMethodID(g_otg_class, "nativeSize", "(I)J");
 			g_otg_sector = env->GetStaticMethodID(g_otg_class, "nativeSectorSize", "(I)I");
 			g_otg_ready = env->GetStaticMethodID(g_otg_class, "nativeReady", "(I)Z");
+			g_otg_flush = env->GetStaticMethodID(g_otg_class, "nativeFlush", "(I)I");
+			if (env->ExceptionCheck())
+				env->ExceptionClear();
 			VcOtgBackend backend = {};
 			backend.read_at = otg_read_at;
 			backend.write_at = otg_write_at;
 			backend.size = otg_size;
 			backend.sector_size = otg_sector_size;
 			backend.ready = otg_ready;
+			backend.flush = g_otg_flush ? otg_flush : nullptr;
 			vc_otg_set_backend(&backend);
 		}
 	}

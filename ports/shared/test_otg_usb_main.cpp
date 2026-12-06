@@ -31,6 +31,9 @@ struct SlotFile
 };
 
 static SlotFile g_slots[VC_OTG_MAX_SLOTS];
+/* Stick pulled out: every read, write and flush on the slot fails. */
+static int g_unplugged[VC_OTG_MAX_SLOTS];
+static int g_flushes;
 
 static void expect (bool ok, const char *msg)
 {
@@ -59,7 +62,7 @@ static void entropy (void)
 
 static int otg_read (int slot, uint64_t offset, void *buffer, size_t size)
 {
-	if (slot < 0 || slot >= VC_OTG_MAX_SLOTS || g_slots[slot].fd < 0)
+	if (slot < 0 || slot >= VC_OTG_MAX_SLOTS || g_slots[slot].fd < 0 || g_unplugged[slot])
 		return -1;
 	if (offset >= g_slots[slot].len)
 		return 0;
@@ -73,7 +76,7 @@ static int otg_read (int slot, uint64_t offset, void *buffer, size_t size)
 
 static int otg_write (int slot, uint64_t offset, const void *buffer, size_t size)
 {
-	if (slot < 0 || slot >= VC_OTG_MAX_SLOTS || g_slots[slot].fd < 0)
+	if (slot < 0 || slot >= VC_OTG_MAX_SLOTS || g_slots[slot].fd < 0 || g_unplugged[slot])
 		return -1;
 	if (offset >= g_slots[slot].len)
 		return -1;
@@ -95,6 +98,14 @@ static int64_t otg_size (int slot)
 static int otg_sector (int)
 {
 	return 512;
+}
+
+static int otg_flush (int slot)
+{
+	if (slot < 0 || slot >= VC_OTG_MAX_SLOTS || g_slots[slot].fd < 0 || g_unplugged[slot])
+		return -1;
+	++g_flushes;
+	return fsync (g_slots[slot].fd) == 0 ? 0 : -1;
 }
 
 static int otg_ready (int slot)
@@ -262,6 +273,7 @@ int main (void)
 	backend.size = otg_size;
 	backend.sector_size = otg_sector;
 	backend.ready = otg_ready;
+	backend.flush = otg_flush;
 	vc_otg_set_backend (&backend);
 	vc_runtime_start ();
 
@@ -334,6 +346,7 @@ int main (void)
 	expect (vc_mkdir (a, "/", "PHOTOS") == VC_OK, "mkdir PHOTOS on USB FAT");
 	expect (vc_import_file (a, "PHOTOS", note.c_str (), "NOTE.TXT") == VC_OK, "import NOTE.TXT into nested folder");
 	expect (vc_import_file (a, "/", jpg.c_str (), "clip.mp4") == VC_OK, "import clip.mp4 at USB root");
+	expect (g_flushes > 0, "writes reach the stick with SYNCHRONIZE CACHE (File::Flush)");
 
 	printf ("\n======== phase 6 export hashes match ========\n");
 	expect (sha_eq (a, "PHOTOS/NOTE.TXT", note.c_str ()) != 0, "NOTE.TXT roundtrip from USB");
@@ -452,6 +465,28 @@ int main (void)
 	expect (sha_eq (a, "PHOTOS/NOTE.TXT", note.c_str ()) != 0, "nested file still intact after USB reopen");
 	if (a)
 		vc_close (a);
+
+	printf ("\n======== phase 11b stick unplugged mid-write ========\n");
+	err = 0;
+	a = vc_open (&oa, &err);
+	expect (a != nullptr, "open USB A before unplug");
+	g_unplugged[0] = 1;
+	expect (vc_import_file (a, "/", note.c_str (), "LOST.TXT") != VC_OK,
+		"write after unplug reports an error, not success");
+	expect (vc_flush_volume (a) != VC_OK, "flush after unplug reports an error");
+	if (a)
+		vc_close (a); /* must not crash or hang with the stick gone */
+	a = nullptr;
+	err = 0;
+	expect (vc_open (&oa, &err) == nullptr, "unplugged stick does not open");
+	g_unplugged[0] = 0;
+	err = 0;
+	a = vc_open (&oa, &err);
+	expect (a != nullptr, "replugged stick opens again (user action, not auto-mount)");
+	expect (sha_eq (a, "PHOTOS/NOTE.TXT", note.c_str ()) != 0, "files written before unplug are intact");
+	if (a)
+		vc_close (a);
+	a = nullptr;
 
 	printf ("\n======== phase 12 no auto-mount leftovers; release slots ========\n");
 	bind_slot (0, -1, 0, 0);

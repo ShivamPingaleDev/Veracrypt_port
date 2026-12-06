@@ -1087,8 +1087,9 @@ class HumanAndMachineFailureTests(unittest.TestCase):
     def test_a_short_write_is_not_success_and_the_original_is_replaced_last(self) -> None:
         copy = function_body(
             read("ports/android/app/src/main/java/dev/shivampingale/vcport/MainActivity.kt"),
-            "copyFileToUri",
+            "saveCacheToUriInner",
         )
+        # copyFileToUri and the guarded save both go through saveCacheToUriInner.
         # Saving never opens the original with a truncating mode first:
         # file paths go through an atomic staging rename, SAF documents
         # through the non-truncating "rw" chunk sync (SafeSave).
@@ -1105,7 +1106,7 @@ class HumanAndMachineFailureTests(unittest.TestCase):
         self.assertIn('throw IOException("empty source")', safe)
         self.assertIn(".vcport-new", safe)
         self.assertLess(safe.index("out.fd.sync()"), safe.index("staging.renameTo(target)"))
-        sync = safe[safe.index("dstRead: FileChannel, dst: FileChannel"):]
+        sync = safe[safe.index("dstRead: FileChannel,"):]
         # Body first, fsync, headers last, truncate only after that.
         self.assertLess(sync.index("syncRange(headEnd, tailStart)"), sync.index("syncRange(tailStart, n)"))
         self.assertLess(sync.index("syncRange(tailStart, n)"), sync.index("syncRange(0L, headEnd)"))
