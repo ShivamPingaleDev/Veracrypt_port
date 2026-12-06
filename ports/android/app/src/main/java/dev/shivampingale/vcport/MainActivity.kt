@@ -3059,9 +3059,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshDocumentRoots() {
+        val mounted = mountedVolumesState.value
+        OtgMountShare.retainTokens(mounted.map { it.handle })
         val roots = if (OtgMountShare.shareWithFiles) {
-            mountedVolumesState.value.map { vol ->
-                OtgMountShare.Root("v${vol.handle}", vol.handle, vol.label)
+            mounted.map { vol ->
+                OtgMountShare.Root(OtgMountShare.tokenFor(vol.handle), vol.handle, vol.label)
             }
         } else {
             emptyList()

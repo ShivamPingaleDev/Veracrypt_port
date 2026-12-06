@@ -9,6 +9,7 @@
 #include "unity_lite.h"
 #include "mobile_mocks.h"
 #include "vc_mobile.h"
+#include "jni_utf.h"
 
 #include "Crypto/Aes.h"
 #include "Common/Tcdefs.h"
@@ -248,6 +249,61 @@ static void test_jni_utf_cap_and_live_handle(void)
 	TEST_ASSERT_TRUE(mock_jni_live_handle((jlong) (intptr_t) path));
 }
 
+/* Desktop VeraCrypt hashes passwords as standard UTF-8 with no Unicode
+ * normalization. The JNI boundary must give the same bytes for emoji. */
+static void test_jni_password_utf8_matches_desktop(void)
+{
+	/* "pw" U+1F600 (grinning face) U+00E9 */
+	const uint16_t units[] = { 'p', 'w', 0xD83D, 0xDE00, 0x00E9 };
+	std::string out, legacy;
+	TEST_ASSERT_TRUE(vcjni::utf16_to_utf8(units, 5, out));
+	const char want[] = "pw\xF0\x9F\x98\x80\xC3\xA9";
+	TEST_ASSERT_EQUAL_UINT64(sizeof(want) - 1, out.size());
+	TEST_ASSERT_TRUE(memcmp(out.data(), want, out.size()) == 0);
+
+	TEST_ASSERT_TRUE(vcjni::utf16_has_supplementary(units, 5));
+	vcjni::utf16_to_legacy_mutf8(units, 5, legacy);
+	const char old_bytes[] = "pw\xED\xA0\xBD\xED\xB8\x80\xC3\xA9";
+	TEST_ASSERT_EQUAL_UINT64(sizeof(old_bytes) - 1, legacy.size());
+	TEST_ASSERT_TRUE(memcmp(legacy.data(), old_bytes, legacy.size()) == 0);
+
+	/* BMP-only passwords are byte-identical in both encodings, so no retry. */
+	const uint16_t bmp[] = { 'a', 0x00E9, 0x4E2D };
+	TEST_ASSERT_FALSE(vcjni::utf16_has_supplementary(bmp, 3));
+
+	/* Lone surrogates and U+0000 are refused, as desktop refuses invalid UTF-16. */
+	const uint16_t lone_hi[] = { 'a', 0xD83D };
+	const uint16_t lone_lo[] = { 0xDE00, 'a' };
+	const uint16_t nul[] = { 'a', 0, 'b' };
+	TEST_ASSERT_FALSE(vcjni::utf16_to_utf8(lone_hi, 2, out));
+	TEST_ASSERT_FALSE(vcjni::utf16_to_utf8(lone_lo, 2, out));
+	TEST_ASSERT_FALSE(vcjni::utf16_to_utf8(nul, 3, out));
+
+	/* Names coming back from a volume decode to proper surrogate pairs. */
+	std::vector<uint16_t> back;
+	vcjni::utf8_to_utf16(want, back);
+	TEST_ASSERT_EQUAL_UINT64(5, back.size());
+	TEST_ASSERT_TRUE(memcmp(back.data(), units, sizeof(units)) == 0);
+
+	/* Broken UTF-8 becomes U+FFFD and never reads past the terminator. */
+	vcjni::utf8_to_utf16("a\xF0\x9F", back);
+	TEST_ASSERT_EQUAL_UINT64(2, back.size());
+	TEST_ASSERT_EQUAL_INT(0xFFFD, back[1]);
+	vcjni::utf8_to_utf16("\xED\xA0\xBDx", back);
+	TEST_ASSERT_EQUAL_INT(0xFFFD, back[0]);
+	TEST_ASSERT_EQUAL_INT('x', back[back.size() - 1]);
+
+	/* Mock env goes through the same path as a JVM. */
+	JNIEnv env;
+	MockJniRef emoji;
+	emoji.kind = MockJniRef::STR;
+	emoji.utf = want;
+	TEST_ASSERT_EQUAL_INT(5, env.GetStringLength(&emoji));
+	jchar region[5] = { 0 };
+	env.GetStringRegion(&emoji, 0, 5, region);
+	TEST_ASSERT_TRUE(memcmp(region, units, sizeof(units)) == 0);
+}
+
 static void test_enclave_keyfile_roundtrip_then_wipe(void)
 {
 	uint8_t keyfile[VC_BIO_KEYFILE];
@@ -302,6 +358,7 @@ int main(void)
 	RUN_TEST(test_secure_wipe_zeros_and_null_is_safe);
 	RUN_TEST(test_unwrap_rejects_overflow_before_kdf);
 	RUN_TEST(test_jni_utf_cap_and_live_handle);
+	RUN_TEST(test_jni_password_utf8_matches_desktop);
 	RUN_TEST(test_enclave_keyfile_roundtrip_then_wipe);
 	RUN_TEST(test_official_crc32_and_argon2id_selftests);
 	int rc = UNITY_END();
