@@ -2816,6 +2816,9 @@ struct ContentView: View {
             hashSelectedInVolume()
         }
         testing.pimEstimate = { PimEstimator.describe(kdf: createKdf, pimText: pim) }
+        testing.panicWipe = { panicWipe() }
+        testing.volumeOpen = { volumeHandle != nil }
+        testing.busy = { busy }
         testing.ready = true
     }
 

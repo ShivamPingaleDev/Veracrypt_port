@@ -4,8 +4,8 @@
 # VC_PORT_CI=1 fails if the iOS Simulator is missing instead of skipping.
 # 10-phase session on both phones; this branch also runs fake USB (Android),
 # the transfer queue on the session copy, and no-whole-disk + View in app (iOS).
-# Does not tap Panic wipe or
-# Check for updates.
+# NewFeaturesWalkTests / NewFeaturesUiWalkTest tap Panic wipe on throwaway
+# volumes only. Never taps Check for updates.
 # SLOW=1 also runs Android SlowHumanSessionTest (entropy scribble on screen).
 # Android: boots AVD vcport-api35 headless if adb is empty. Needs Java 17
 # (JAVA_HOME, java_home, or Homebrew openjdk@17).
@@ -35,6 +35,9 @@ fi
 ios_only="-only-testing:VCPortTests/AppInterfaceSessionTests"
 if [ -f "$PORTS/ios/VCPortTests/OtgAbsentAndPreviewTests.swift" ]; then
 	ios_only="$ios_only -only-testing:VCPortTests/OtgAbsentAndPreviewTests"
+fi
+if [ -f "$PORTS/ios/VCPortTests/NewFeaturesWalkTests.swift" ]; then
+	ios_only="$ios_only -only-testing:VCPortTests/NewFeaturesWalkTests"
 fi
 if [ -f "$PORTS/ios/VCPortTests/InAppPreviewTests.swift" ]; then
 	ios_only="$ios_only -only-testing:VCPortTests/InAppPreviewTests"
