@@ -1,37 +1,39 @@
 package dev.shivampingale.vcport
 
-import android.app.PendingIntent
-import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 
 /**
- * Optional Quick Settings tile. Wipes session leftovers and asks MainActivity
- * to close volumes. Does not claim unbreakable. Does not add INTERNET.
+ * Optional Quick Settings tile. Runs panic wipe in-process without opening
+ * VC Port, so it works from the lock screen and leaves nothing on screen.
+ * With the app open it closes every volume first; with no activity alive it
+ * still wipes leftovers and the fingerprint key. Does not claim unbreakable.
+ * Does not add INTERNET.
  */
 class PanicTileService : TileService() {
+    private val main = Handler(Looper.getMainLooper())
+
     override fun onStartListening() {
-        qsTile?.apply {
-            state = Tile.STATE_INACTIVE
-            label = "VC Port panic"
-            updateTile()
-        }
+        show(Tile.STATE_INACTIVE, null)
     }
 
     override fun onClick() {
-        Hardening.panic(applicationContext)
-        val launch = Intent(this, MainActivity::class.java).apply {
-            action = PanicIntents.ACTION
-            putExtra(PanicIntents.EXTRA, true)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        if (!PanicBus.fire()) {
+            Hardening.panic(applicationContext)
         }
-        if (Build.VERSION.SDK_INT >= 34) {
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            startActivityAndCollapse(PendingIntent.getActivity(this, 0, launch, flags))
-        } else {
-            @Suppress("DEPRECATION")
-            startActivityAndCollapse(launch)
+        show(Tile.STATE_ACTIVE, "Done")
+        main.postDelayed({ show(Tile.STATE_INACTIVE, null) }, 1500L)
+    }
+
+    private fun show(state: Int, subtitle: String?) {
+        qsTile?.apply {
+            this.state = state
+            label = "Panic wipe"
+            if (Build.VERSION.SDK_INT >= 29) this.subtitle = subtitle
+            updateTile()
         }
     }
 }

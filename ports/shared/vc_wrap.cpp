@@ -19,6 +19,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
+#include "vc_secure_vec.h"
 
 #if defined(_POSIX_MEMLOCK)
 #include <sys/mman.h>
@@ -426,7 +427,7 @@ int vc_wrap_file (const char *src_path, const char *dest_path,
 		rc = VC_OK;
 	}
 
-	std::vector<uint8_t> chunk (kChunk);
+	vc_bytes chunk (kChunk);
 	uint64_t copied = 0;
 	if (file_size == 0)
 		vc_progress_set (100, "Encrypting file");
@@ -548,7 +549,7 @@ int vc_unwrap_file (const char *src_path, const char *dest_dir,
 		return VC_ERR_IO;
 	}
 
-	std::vector<uint8_t> chunk (kChunk);
+	vc_bytes chunk (kChunk);
 	uint64_t remain = kHeaderSize + payload_size;
 	while (remain)
 	{

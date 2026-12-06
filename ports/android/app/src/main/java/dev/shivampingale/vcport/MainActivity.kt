@@ -668,10 +668,13 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         Hardening.protectWindow(this)
         idleMinutesState.intValue = loadIdleMinutes()
+        PanicBus.register(panicTarget)
         handleIncoming(intent)
         screenOffReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == Intent.ACTION_SCREEN_OFF && NativeBridge.isOpen(handleState.value)) {
+                if (intent?.action == Intent.ACTION_SCREEN_OFF &&
+                    (NativeBridge.isOpen(handleState.value) || mountedVolumesState.value.isNotEmpty())
+                ) {
                     closeOpenVolumes("Screen locked. Volume closed.")
                 }
             }
@@ -1026,7 +1029,7 @@ class MainActivity : AppCompatActivity() {
                     entries = emptyList()
                     dirPath = ""
                     basketUris = emptyList()
-                    status = "Panic wipe complete. Cache, clipboard, and leftovers are gone."
+                    status = PANIC_DONE
                 }
 
                 Box(Modifier.fillMaxSize()) {
@@ -1070,15 +1073,18 @@ class MainActivity : AppCompatActivity() {
                                         colors = ButtonDefaults.textButtonColors(contentColor = colors.onPrimary)
                                     ) { Text("Dismount") }
                                 }
-                                IconButton(
+                                TextButton(
                                     onClick = { runPanic() },
-                                    modifier = Modifier.testTag("panic_wipe")
+                                    modifier = Modifier.testTag("panic_wipe"),
+                                    colors = ButtonDefaults.textButtonColors(contentColor = colors.onPrimary)
                                 ) {
                                     Icon(
                                         Icons.Filled.Warning,
-                                        contentDescription = "Panic wipe",
+                                        contentDescription = null,
                                         tint = colors.error
                                     )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Panic wipe", maxLines = 1)
                                 }
                             },
                             colors = TopAppBarDefaults.topAppBarColors(
@@ -1805,6 +1811,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        PanicBus.unregister(panicTarget)
+        // The next activity instance cannot see these handles. Close them now so
+        // keys do not stay in RAM with no UI left to dismount them (Files-app
+        // sharing on, or a file picker open across a rotation). While busy, a
+        // worker thread may still hold a handle; the per-volume lock and
+        // vc_close_all (PR #88) make closing safe there too.
+        if (!busyState.value &&
+            (mountedVolumesState.value.isNotEmpty() || NativeBridge.isOpen(handleState.value))
+        ) {
+            transferQueue.requestCancel()
+            hideFromFilesApp()
+            closeAllForPanic()
+        }
         usbPermissionReceiver?.let {
             try {
                 unregisterReceiver(it)
@@ -2193,15 +2212,42 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    /**
+     * Fast order: stop copies, hide volumes from the Files app, close volumes
+     * (keys leave RAM), clear typed secrets, then unlink leftovers. Zero
+     * overwrite of leftovers runs on a background thread after this returns.
+     * No copy back to the picked file: unsaved changes are dropped on purpose.
+     */
     private fun panicWipe() {
         transferQueue.requestCancel()
-        clearTransferQueue()
-        closeMountedVolume()
+        hideFromFilesApp()
+        closeAllForPanic()
         OtgBlockStore.releaseAll()
         releasePendingPfd()
+        clearTransferQueue()
         wipeRamSecrets()
-        Hardening.panic(this)
         basketUrisState.value = emptyList()
+        Hardening.panic(this)
+    }
+
+    /** Unpublish Files-app roots before any handle closes, so the provider cannot reach a closed volume. */
+    private fun hideFromFilesApp() {
+        OtgMountShare.shareWithFiles = false
+        OtgMountShare.publish(emptyList())
+        OtgMountShare.notify(this)
+    }
+
+    /**
+     * The one place panic and onDestroy close every volume. Close waits for or
+     * cancels a running copy once the per-volume lock lands in native code.
+     */
+    private fun closeAllForPanic() {
+        closeMountedVolume()
+    }
+
+    private val panicTarget: () -> Unit = {
+        panicWipe()
+        statusState.value = PANIC_DONE
     }
 
     private fun publishTransferQueue() {
@@ -3226,9 +3272,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleIncoming(intent: Intent?) {
         if (intent == null) return
-        if (intent.action == PanicIntents.ACTION || intent.getBooleanExtra(PanicIntents.EXTRA, false)) {
-            panicWipe()
-            statusState.value = "Panic wipe complete. Cache, clipboard, and leftovers are gone."
+        if (PanicIntents.isPanicRequest(intent)) {
+            // This activity is exported. Any app could send this, so it never
+            // triggers panic (issue #12). Panic comes only from the in-app
+            // button or the Quick Settings tile, which reaches us in-process
+            // through PanicBus. Drop the fields so a replay does nothing either.
+            setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
             return
         }
         val uris = mutableListOf<Uri>()
