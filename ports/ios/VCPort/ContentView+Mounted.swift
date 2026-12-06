@@ -19,6 +19,23 @@ extension ContentView {
                         .foregroundStyle(.red)
                         .portTag("read_only_banner")
                 }
+                if mountedVolumes.indices.contains(activeMountIndex), mountedVolumes[activeMountIndex].unsaved {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(mountedVolumes[activeMountIndex].unsavedNote.isEmpty
+                             ? "Not saved to the original file yet."
+                             : mountedVolumes[activeMountIndex].unsavedNote)
+                            .foregroundStyle(.red)
+                        Text("Changes are only in this app's copy until a save works. If the file is on a USB drive, plug it in first.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("Save again") {
+                            saveMountedAgain(activeMountIndex)
+                        }
+                        .disabled(busy)
+                        .portTag("save_again")
+                    }
+                    .portTag("unsaved_banner")
+                }
                 HStack {
                     Text("No.")
                         .frame(width: 28, alignment: .leading)

@@ -1096,11 +1096,24 @@ class HumanAndMachineFailureTests(unittest.TestCase):
             "saveMountedContainer",
         )
         self.assertLess(wipe.index("writeBackMountedCache"), wipe.index("wipeFile"))
-        ios = function_body(read("ports/ios/VCPort/ContentView.swift"), "writeBackMountedCache")
+        # iOS saves through ContainerSync: a verified sibling copy swapped in,
+        # or changed chunks written in place and read back. Never a truncate.
+        back = function_body(read("ports/ios/VCPort/ContentView.swift"), "writeBackMountedCache")
+        self.assertIn("ContainerSync.save(cache: cache, to: picked)", back)
+        self.assertLess(back.index("ContainerSync.save"), back.index("wipeFile(cache)"))
+        sync = read("ports/ios/VCPort/ContainerSync.swift")
+        ios = sync.split("static func replaceWhole(")[1].split("static func patchInPlace(")[0]
         self.assertLess(ios.index("copyItem"), ios.index("staged != expected"))
-        self.assertLess(ios.index("staged != expected"), ios.index("replaceItemAt"))
-        self.assertNotIn("removeItem(at: source)", ios)
+        self.assertLess(ios.index("staged != expected"), ios.index("syncToDevice"))
+        self.assertLess(ios.index("syncToDevice"), ios.index("replaceItemAt"))
+        self.assertNotIn("removeItem(at: url)", ios)
         self.assertIn(".vcport-new", ios)
+        patch = sync.split("static func patchInPlace(")[1]
+        self.assertIn("forUpdating: url", patch)
+        self.assertNotIn("truncate", patch)
+        self.assertLess(patch.index("output.write"), patch.index("digest(back) != digests[i]"))
+        save = sync.split("private static func saveLocked(")[1].split("static func replaceWhole(")[0]
+        self.assertLess(save.index("return .changedElsewhere"), save.index("replaceWhole("))
 
     def test_a_write_is_checked_before_it_is_treated_as_finished(self) -> None:
         self.assertFalse(write_accepted(0, 0))

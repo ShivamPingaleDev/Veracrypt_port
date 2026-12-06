@@ -1,0 +1,65 @@
+import SwiftUI
+
+/// Containers picked in Files, including files on a USB drive (FAT, exFAT,
+/// APFS). iOS has no raw USB disk access, so a container file is the unit:
+/// it is copied into app storage, mounted from there, and saved back by
+/// ContainerSync. Nothing about the pick is written to disk.
+extension ContentView {
+    /// Release the previous pick unless a mounted slot still saves to it.
+    func replacePickedContainer(_ next: PickedContainer?) {
+        if let old = pickedContainer, old !== next,
+           !mountedVolumes.contains(where: { $0.picked === old }) {
+            old.forget()
+        }
+        pickedContainer = next
+    }
+
+    /// Release a dismounted slot's pick unless it is still selected or mounted.
+    func releasePickedIfUnused(_ picked: PickedContainer?) {
+        guard let picked, picked !== pickedContainer,
+              !mountedVolumes.contains(where: { $0.picked === picked }) else { return }
+        picked.forget()
+    }
+
+    /// Copy the picked file into app storage on a background queue with
+    /// progress. A multi-GB container on a USB drive takes minutes.
+    func copyPickedIntoCache(_ picked: PickedContainer, selectedStatus: String? = nil, then next: (() -> Void)? = nil) {
+        AppStorageSpace.lastError = ""
+        guard let source = picked.reachableSource() else {
+            status = ContainerSync.CopyInError.notReachable.message
+            return
+        }
+        if let shortage = AppStorageSpace.shortageMessage(payload: AppStorageSpace.fileSize(source)) {
+            AppStorageSpace.lastError = shortage
+            status = shortage
+            return
+        }
+        let dest = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vc-in-\(UUID().uuidString)-\(picked.name)")
+        beginWork("Copying \(picked.name) into app storage…")
+        let phase = "Copying \(picked.name)"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = ContainerSync.copyIn(picked, to: dest) { pct in
+                VcMobileBridge.setProgress(Int32(pct), phase: phase)
+            }
+            DispatchQueue.main.async {
+                endWork()
+                guard pickedContainer === picked else {
+                    // Picked again, reset, or Panic while copying.
+                    wipeFile(dest)
+                    return
+                }
+                switch result {
+                case .success:
+                    containerURL = dest
+                    status = selectedStatus ?? "Selected \(picked.name)"
+                    next?()
+                case .failure(let err):
+                    wipeFile(dest)
+                    containerURL = nil
+                    status = err.message
+                }
+            }
+        }
+    }
+}
