@@ -8,3 +8,4 @@ ports/overlay/src/Common/EMVToken.h
 ports/overlay/src/Common/SecurityToken.h
 ports/overlay/src/Common/Token.cpp
 ports/overlay/src/Platform/Unix/File.cpp
+ports/overlay/src/Volume/EncryptionThreadPool.cpp

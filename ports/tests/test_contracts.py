@@ -125,10 +125,11 @@ class VersionMatrixTests(unittest.TestCase):
         self.assertIn("'x86'", debug)
         self.assertIn("x86_64", debug)
         self.assertIn("-Wl,--gc-sections", read("ports/shared/CMakeLists.txt"))
-        pool = read("src/Volume/EncryptionThreadPool.cpp")
+        pool = read("ports/overlay/src/Volume/EncryptionThreadPool.cpp")
         self.assertIn("TC_ANDROID", pool)
         self.assertIn("cpuCount > 2", pool)
         self.assertIn("RunningThreads.clear()", pool)
+        self.assertIn("__atomic_load_n", pool)  # StopPending polled while phones Stop() the pool
         self.assertIn("threads.swap (RunningThreads)", pool)
         self.assertIn("abortOnError true", gradle)
         self.assertIn("VC_PORT_RELEASE_STORE_FILE", gradle)
@@ -709,7 +710,7 @@ class AndroidHighThreatTests(unittest.TestCase):
         main = read_android_ui()
         view = read_ios_ui()
         android_save = main.split("private fun saveMountedContainer")[1].split("private fun saveAllMountedSync")[0]
-        self.assertIn("copyFileToUri", android_save)
+        self.assertIn("saveCacheToUri", android_save)
         android = main.split("private fun dismountMountedAt")[1].split("private fun closeMountedVolume")[0]
         self.assertIn("Saving and dismounting", android)
         self.assertIn("saveMountedContainer", android)
@@ -845,6 +846,41 @@ class AndroidHighThreatTests(unittest.TestCase):
         self.assertIn("VCPortEnableInAppPreview", read("ports/ios/VCPort/Info.plist"))
         self.assertIn("previewTextFromVolumeAndUsbSlot", read("ports/android/app/src/androidTest/java/dev/shivampingale/vcport/InAppPreviewTest.kt"))
         self.assertIn("testPreviewTextFromVolume", read("ports/ios/VCPortTests/InAppPreviewTests.swift"))
+
+    def test_android_usb_unplug_flush_and_save_guard(self) -> None:
+        base = "ports/android/app/src/main/java/dev/shivampingale/vcport/"
+        msc = read(base + "UsbMassStorage.kt")
+        store = read(base + "OtgBlockStore.kt")
+        parts = read(base + "OtgPartitions.kt")
+        main = read(base + "MainActivity.kt")
+        usb = read(base + "OtgUsb.kt")
+        save = read(base + "SafeSave.kt")
+        # #19: bounded block sizes, 16-byte commands for big disks, checked math.
+        self.assertIn("SUPPORTED_BLOCK_SIZES = setOf(512, 1024, 2048, 4096)", msc)
+        self.assertIn("SA_READ_CAPACITY_16", msc)
+        self.assertIn("OP_READ_16", msc)
+        self.assertIn("OP_SYNCHRONIZE_CACHE_10", msc)
+        self.assertIn("MAX_GPT_ENTRIES = 128", parts)
+        self.assertIn("multiplyExact", parts)
+        # Slots drain IO before close, and fail fast after unplug.
+        self.assertIn("drainTimeoutMs", store)
+        self.assertIn("fun markDeviceGone", store)
+        self.assertIn("fun nativeFlush", store)
+        self.assertIn("ACTION_USB_DEVICE_DETACHED", usb)
+        self.assertIn("onUsbDeviceLost", main)
+        self.assertIn("recheckUsbSlots()", main)
+        self.assertIn("forgetUsbDevices()", main)
+        # Native: File::Flush reaches the stick; JNI threads detach (#56).
+        self.assertIn("vc_otg_flush", read("ports/overlay/src/Platform/Unix/File.cpp"))
+        self.assertIn("DetachCurrentThread", read("ports/shared/android_jni.cpp"))
+        self.assertIn("phase 11b stick unplugged mid-write", read("ports/shared/test_otg_usb_main.cpp"))
+        # SAF save-back refuses a source changed elsewhere and keeps unsaved work.
+        self.assertIn("class SourceChangedException", save)
+        self.assertIn("SaveBack.CHANGED", main)
+        self.assertIn("unsaved_retry", main)
+        # No trace: no persisted grants or source fingerprints.
+        self.assertNotIn("takePersistableUriPermission", main)
+        self.assertNotIn("getSharedPreferences", store + msc)
 
     def test_otg_merge_switches_are_modular(self) -> None:
         cmake = read("ports/shared/CMakeLists.txt")
@@ -1240,6 +1276,22 @@ class CrossPortGuiParityTests(unittest.TestCase):
 
 
 class SharedNativeContractsTests(unittest.TestCase):
+
+    def test_arm64_keeps_sha256_hardware_path(self) -> None:
+        # CRYPTOPP_DISABLE_X86ASM -> CRYPTOPP_DISABLE_ASM compiles out Sha2.c's
+        # ARMv8 SHA-256 path. v0.3.15 shipped that way on Android and iOS.
+        lists = read("ports/shared/CMakeLists.txt")
+        head = lists.split('include("${CMAKE_CURRENT_SOURCE_DIR}/upstream-sources.cmake")')[0]
+        self.assertNotIn("-DCRYPTOPP_DISABLE_X86ASM", head)
+        self.assertIn("if(NOT _vc_arm64)\n\tadd_definitions(-DCRYPTOPP_DISABLE_X86ASM)", lists)
+        mobile = read("ports/shared/vc_mobile.cpp")
+        self.assertIn("#if CRYPTOPP_BOOL_ARMV8 && defined (CRYPTOPP_DISABLE_ASM)\n#error", mobile)
+        self.assertIn("sha256_armv8.c", read("ports/shared/upstream-sources.cmake"))
+        check = read("ports/scripts/check-arm-accel.sh")
+        self.assertIn("sha256h", check)
+        ci = read(".github/workflows/vcport.yml")
+        self.assertIn("check-arm-accel.sh --apk", ci)
+        self.assertIn("check-arm-accel.sh --ipa", ci)
     def test_wrap_kdf_is_32mib_argon2id(self) -> None:
         wrap = read("ports/shared/vc_wrap.cpp")
         self.assertIn("arc4random_buf", wrap)

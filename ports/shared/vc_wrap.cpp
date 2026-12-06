@@ -19,6 +19,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
+#include "vc_secure_vec.h"
 
 #if defined(_POSIX_MEMLOCK)
 #include <sys/mman.h>
@@ -39,6 +40,8 @@ const size_t kHeaderSize = 76;
 const size_t kMacSize = 32;
 const size_t kSaltSize = 32;
 const size_t kIvSize = 16;
+const size_t kMaxNameLen = 255;
+const size_t kMaxExtLen = 32;
 const size_t kChunk = 64 * 1024;
 
 struct HmacSha256
@@ -213,6 +216,45 @@ void sanitize_name (char *name)
 		strcpy (name, "file");
 }
 
+/* Back up to the start of a UTF-8 sequence so a cut never splits a
+ * character. */
+size_t utf8_floor (const char *s, size_t n)
+{
+	while (n > 0 && ((uint8_t) s[n] & 0xC0) == 0x80)
+		--n;
+	return n;
+}
+
+size_t clamp_wrap_name (const char *name, size_t name_len, uint8_t out[kMaxNameLen + 1])
+{
+	if (name_len <= kMaxNameLen)
+	{
+		memcpy (out, name, name_len);
+		out[name_len] = 0;
+		return name_len;
+	}
+	/* Keep a short extension (".pdf", ".tar.gz" tail) so the restored file
+	 * still opens in the right app. */
+	size_t ext_len = 0;
+	const char *dot = strrchr (name, '.');
+	if (dot && dot != name)
+	{
+		size_t e = name_len - (size_t) (dot - name);
+		if (e <= kMaxExtLen && !memchr (dot, '/', e))
+			ext_len = e;
+	}
+	size_t stem = utf8_floor (name, kMaxNameLen - ext_len);
+	if (stem == 0)
+	{
+		ext_len = 0;
+		stem = utf8_floor (name, kMaxNameLen);
+	}
+	memcpy (out, name, stem);
+	memcpy (out + stem, name + name_len - ext_len, ext_len);
+	out[stem + ext_len] = 0;
+	return stem + ext_len;
+}
+
 int random_u32 (uint32_t *out)
 {
 	return fill_random (out, sizeof (*out));
@@ -339,6 +381,11 @@ int vc_wrap_file (const char *src_path, const char *dest_path,
 		name = "file";
 		name_len = 4;
 	}
+	/* The header stores the name in at most kMaxNameLen bytes (unwrap rejects
+	 * longer). Shorten long names here instead of overflowing namebuf. */
+	uint8_t namebuf[kMaxNameLen + 1];
+	memset (namebuf, 0, sizeof (namebuf));
+	name_len = clamp_wrap_name (name, name_len, namebuf);
 
 	struct stat st;
 	if (stat (src_path, &st) != 0 || !S_ISREG (st.st_mode))
@@ -408,9 +455,6 @@ int vc_wrap_file (const char *src_path, const char *dest_path,
 	uint8_t prefix[2];
 	prefix[0] = (uint8_t) name_len;
 	prefix[1] = (uint8_t) (name_len >> 8);
-	uint8_t namebuf[256];
-	memset (namebuf, 0, sizeof (namebuf));
-	memcpy (namebuf, name, name_len);
 	ctr_xor (&cx, counter, prefix, 2);
 	ctr_xor (&cx, counter, namebuf, name_len);
 	if (fwrite (prefix, 1, 2, out) != 2 || fwrite (namebuf, 1, name_len, out) != name_len)
@@ -426,7 +470,7 @@ int vc_wrap_file (const char *src_path, const char *dest_path,
 		rc = VC_OK;
 	}
 
-	std::vector<uint8_t> chunk (kChunk);
+	vc_bytes chunk (kChunk);
 	uint64_t copied = 0;
 	if (file_size == 0)
 		vc_progress_set (100, "Encrypting file");
@@ -548,7 +592,7 @@ int vc_unwrap_file (const char *src_path, const char *dest_dir,
 		return VC_ERR_IO;
 	}
 
-	std::vector<uint8_t> chunk (kChunk);
+	vc_bytes chunk (kChunk);
 	uint64_t remain = kHeaderSize + payload_size;
 	while (remain)
 	{
@@ -604,12 +648,12 @@ int vc_unwrap_file (const char *src_path, const char *dest_dir,
 	}
 	ctr_xor (&cx, counter, prefix, 2);
 	uint16_t name_len = (uint16_t) (prefix[0] | (prefix[1] << 8));
-	if (name_len == 0 || name_len > 255 || payload_size < (uint64_t) 2 + name_len)
+	if (name_len == 0 || name_len > kMaxNameLen || payload_size < (uint64_t) 2 + name_len)
 	{
 		fclose (in);
 		return VC_ERR_FORMAT;
 	}
-	char name[256];
+	char name[kMaxNameLen + 1];
 	memset (name, 0, sizeof (name));
 	if (fread (name, 1, name_len, in) != name_len)
 	{

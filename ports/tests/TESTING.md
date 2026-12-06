@@ -15,6 +15,19 @@ ports/tests/run-all.sh
 python3 ports/tests/test_quality.py
 ```
 
+## Native tests under sanitizers
+
+`ports/shared/run_native_sanitized.sh` builds every native host test with
+AddressSanitizer + UBSan (LeakSanitizer on Linux) and runs them: crypto
+safety, volume, lifecycle, OTG/USB simulation, wrap, and the crypto-safety
+script (which also compiles `android_jni.cpp` against the host JNI shim).
+CI runs it on Linux x86_64 (GCC) and macOS arm64 (Apple clang) in the
+`native-sanitizers` job. Pass one test name to run only that test, for
+example `ports/shared/run_native_sanitized.sh vc_volume_test`.
+UBSan's alignment check is off because upstream `src/` does unaligned
+uint64 access that is fine on x86_64 and arm64. Hardware memory tagging on
+real phones is planned in `ports/docs/MEMORY-TAGGING.md`.
+
 ## The map
 
 | Kind | Question it answers | What actually runs |

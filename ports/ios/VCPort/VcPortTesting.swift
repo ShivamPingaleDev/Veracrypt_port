@@ -97,6 +97,9 @@ final class VcPortTesting {
     var previewName: () -> String? = { nil }
     var otgDiskEnabled: () -> Bool = { false }
     var fireIdleTimeout: () -> Void = {}
+    var panicWipe: () -> Void = {}
+    var volumeOpen: () -> Bool = { false }
+    var busy: () -> Bool = { false }
     var hashSelected: (String) -> Void = { _ in }
     var pimEstimate: () -> String = { "" }
     var coldStart: () -> Void = {

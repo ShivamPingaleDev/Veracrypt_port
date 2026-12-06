@@ -4,3 +4,4 @@ Common/EMVToken.h
 Common/SecurityToken.h
 Common/Token.cpp
 Platform/Unix/File.cpp
+Volume/EncryptionThreadPool.cpp

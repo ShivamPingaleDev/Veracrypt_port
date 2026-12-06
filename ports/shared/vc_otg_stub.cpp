@@ -78,6 +78,12 @@ int vc_otg_sector_size (int slot)
 	return 512;
 }
 
+int vc_otg_flush (int slot)
+{
+	(void) slot;
+	return -1;
+}
+
 void vc_otg_seek (int slot, uint64_t position)
 {
 	(void) slot;

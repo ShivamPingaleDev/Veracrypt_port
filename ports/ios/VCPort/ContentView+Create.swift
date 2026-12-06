@@ -26,6 +26,7 @@ extension ContentView {
                             Button("Remove") {
                                 basketURLs.removeAll { $0 == url }
                                 basketHashes.removeValue(forKey: url.path)
+                                ScopedGrants.shared.release(url)
                             }
                         }
                     }
@@ -37,6 +38,7 @@ extension ContentView {
                     basketImporterPresented = true
                 }
                 Button("Empty basket") {
+                    basketURLs.forEach { ScopedGrants.shared.release($0) }
                     basketURLs.removeAll()
                     basketHashes.removeAll()
                     status = "Basket emptied. Hashes wiped from RAM."

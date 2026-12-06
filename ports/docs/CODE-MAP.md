@@ -1,6 +1,6 @@
 # Code map
 
-Where a change goes in VC Port 0.3.15. The volume bytes are VeraCrypt. The phone code around them is in `ports/`.
+Where a change goes in VC Port 0.3.16. The volume bytes are VeraCrypt. The phone code around them is in `ports/`.
 
 Official `src/` is upstream. Do not edit it for a phone fix. A replacement goes in `ports/overlay/src/`, then `scripts/refresh-overlay.sh`. See [UPSTREAM.md](../UPSTREAM.md).
 
@@ -56,7 +56,7 @@ Hidden volume is whichever password unlocks. There is no open-time checkbox that
 | `SensitiveClipboard.kt` | Clipboard clear after 30 seconds |
 | `OtgUsb.kt` / `OtgScsi.kt` / `OtgBlockStore.kt` / `OtgVolumePanel.kt` | USB disk the person chose. No auto-mount |
 | `VolumeDocumentsProvider.kt` | Optional Files browse. Off until the person ticks it. A seizure leak |
-| `PanicTileService.kt` / `PanicIntents.kt` | Quick Settings tile. Same wipe as Tools |
+| `PanicTileService.kt` / `PanicIntents.kt` | "Panic wipe" Quick Settings tile. Runs the in-app panic in-process (no app launch). Panic intents from other apps are ignored |
 | `BiometricVault.kt` | Stored factors for one path. Not built into FOSS |
 | `Hardening.kt` / `SourcePin.kt` / `UpdateChecker.kt` | Offline FOSS build. No Play Integrity |
 | `VcPortTheme.kt` | Two skins. `WorkOverlay` is the only progress UI |

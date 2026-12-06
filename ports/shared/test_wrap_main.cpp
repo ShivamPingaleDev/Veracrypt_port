@@ -15,6 +15,7 @@
 static int g_fail = 0;
 static int g_pass = 0;
 static char g_tmp[256];
+static char g_last_outpath[1024];
 
 static void expect (int ok, const char *msg)
 {
@@ -185,6 +186,7 @@ static int wrap_roundtrip (const char *label, const void *payload, size_t payloa
 	expect (rc == VC_OK, "unwrap with correct password");
 	if (rc != VC_OK)
 		return 1;
+	snprintf (g_last_outpath, sizeof (g_last_outpath), "%s", outpath);
 	expect (file_mode (outpath) == 0600, "unwrapped dest mode is 0600");
 	if (expect_substr)
 		expect (strstr (outpath, expect_substr) != NULL, "restored name contains expected stem");
@@ -243,6 +245,31 @@ static void test_wrap_payloads (void)
 	wrap_roundtrip ("sanitize path separators in name", text, strlen (text),
 		"../etc/passwd", "etc_passwd");
 	wrap_roundtrip ("dot name becomes file", text, strlen (text), "..", "file");
+
+	/* Names longer than the 255-byte header field used to overflow a
+	 * 256-byte stack buffer in vc_wrap_file. */
+	static char long_name[4096 + 8];
+	memset (long_name, 'a', 4096);
+	strcpy (long_name + 4096, ".pdf");
+	wrap_roundtrip ("4 KiB name is shortened, not overflowed", text, strlen (text), long_name, ".pdf");
+
+	memset (long_name, 'b', 300);
+	long_name[300] = 0;
+	wrap_roundtrip ("300-byte name without extension", text, strlen (text), long_name, "bbbb");
+
+	/* 100 x U+1F600 (4 bytes each): the cut must land on a character boundary. */
+	static char emoji_name[400 + 8];
+	for (int i = 0; i < 100; ++i)
+		memcpy (emoji_name + 4 * i, "\xF0\x9F\x98\x80", 4);
+	strcpy (emoji_name + 400, ".txt");
+	wrap_roundtrip ("long emoji name cut on UTF-8 boundary", text, strlen (text), emoji_name, ".txt");
+	{
+		const char *slash = strrchr (g_last_outpath, '/');
+		const char *base = slash ? slash + 1 : g_last_outpath;
+		size_t blen = strlen (base);
+		expect (blen <= 255 && blen == 248 + 4, "emoji name keeps 62 whole characters plus .txt");
+		expect (strcmp (base + blen - 4, ".txt") == 0, "emoji name keeps extension");
+	}
 }
 
 static void test_tamper_and_salt (void)

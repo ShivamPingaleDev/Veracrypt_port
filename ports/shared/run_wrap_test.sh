@@ -24,7 +24,10 @@ OUT="$OBJ/vcport-wrap-test"
 
 UNAME_S="$(uname -s)"
 UNAME_M="$(uname -m)"
-CFLAGS="-O1 -fno-strict-aliasing -fstack-protector-strong -fno-common -DTC_UNIX -DTC_PORT_NO_TOKEN -DARGON2_NO_THREADS -DCRYPTOPP_DISABLE_X86ASM -D_FILE_OFFSET_BITS=64 -D_LARGEFILE_SOURCE"
+# Optional sanitizers, e.g. VC_SANITIZE="-fsanitize=address,undefined -fno-omit-frame-pointer".
+# Empty by default so valgrind/leaks still work through leak_report.sh.
+SAN="${VC_SANITIZE:-}"
+CFLAGS="-O1 -g -fno-strict-aliasing -fstack-protector-strong -fno-common -DTC_UNIX -DTC_PORT_NO_TOKEN -DARGON2_NO_THREADS -DCRYPTOPP_DISABLE_X86ASM -D_FILE_OFFSET_BITS=64 -D_LARGEFILE_SOURCE $SAN"
 case "$UNAME_S" in
 	Darwin) CFLAGS="$CFLAGS -DTC_MACOSX" ;;
 	*) CFLAGS="$CFLAGS -DTC_LINUX" ;;
@@ -108,7 +111,7 @@ else
 fi
 if [ "$need_link" -eq 1 ]; then
 	# shellcheck disable=SC2086
-	$CXX -o "$OUT" "$OBJ/test_wrap.o" "$OBJ/vc_wrap.o" "$OBJ/vc_progress.o" "$OBJ/Aescrypt.o" "$OBJ/Aeskey.o" "$OBJ/Aestab.o" \
+	$CXX $SAN -o "$OUT" "$OBJ/test_wrap.o" "$OBJ/vc_wrap.o" "$OBJ/vc_progress.o" "$OBJ/Aescrypt.o" "$OBJ/Aeskey.o" "$OBJ/Aestab.o" \
 		"$OBJ/Sha2.o" $AES_HW $EXTRA_OBJS "$OBJ/blake2b.o" "$OBJ/argon2.o" "$OBJ/argon2core.o" "$OBJ/argon2ref.o"
 fi
 "$SHARED/leak_report.sh" "$OUT"

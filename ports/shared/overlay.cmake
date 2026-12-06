@@ -2,6 +2,12 @@
 # src/ stays official VeraCrypt. Phone hunks live in the overlay.
 set(_VC_OVERLAY_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../overlay/src")
 
+# Re-run configure when an overlay file is added or removed. The choice
+# below is made at configure time, so without this an incremental build
+# (Android .cxx) keeps compiling the src/ copy of a newly overlaid file.
+file(GLOB_RECURSE _VC_OVERLAY_FILES CONFIGURE_DEPENDS
+	"${_VC_OVERLAY_ROOT}/*.c" "${_VC_OVERLAY_ROOT}/*.cpp" "${_VC_OVERLAY_ROOT}/*.h")
+
 # Overlay headers (Common/SecurityToken.h, EMVToken.h) win over src/.
 include_directories(BEFORE "${_VC_OVERLAY_ROOT}")
 
