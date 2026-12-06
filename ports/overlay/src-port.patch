@@ -421,7 +421,7 @@ index 17fce78..0fe8946 100644
 \ No newline at end of file
 +}
 diff --git a/src/Platform/Unix/File.cpp b/ports/overlay/src/Platform/Unix/File.cpp
-index 98108af..4bc32ce 100644
+index 98108af..5a382bc 100644
 --- a/src/Platform/Unix/File.cpp
 +++ b/ports/overlay/src/Platform/Unix/File.cpp
 @@ -19,6 +19,10 @@
@@ -435,7 +435,57 @@ index 98108af..4bc32ce 100644
  #ifdef TC_BSD
  #include <sys/disk.h>
  #endif
-@@ -113,7 +117,7 @@ namespace VeraCrypt
+@@ -44,6 +48,7 @@
+ 
+ #include "Platform/File.h"
+ #include "Platform/TextReader.h"
++#include "vc_otg_dev.h"
+ 
+ namespace VeraCrypt
+ {
+@@ -66,6 +71,12 @@ namespace VeraCrypt
+ 	{
+ 		if_debug (ValidateState());
+ 
++		if (vc_otg_is_fd (FileHandle))
++		{
++			FileIsOpen = false;
++			return;
++		}
++
+ 		if (!SharedHandle)
+ 		{
+ 			close (FileHandle);
+@@ -101,11 +112,28 @@ namespace VeraCrypt
+ 	void File::Flush () const
+ 	{
+ 		if_debug (ValidateState());
++		if (vc_otg_is_fd (FileHandle))
++		{
++			/* SYNCHRONIZE CACHE on the stick. A failure (unplugged, I/O
++			 * error) must reach the caller, the same as a failed fsync. */
++			if (vc_otg_flush (vc_otg_slot_from_fd (FileHandle)) != 0)
++			{
++				errno = EIO;
++				throw SystemException (SRC_POS, wstring (Path));
++			}
++			return;
++		}
+ 		throw_sys_sub_if (fsync (FileHandle) != 0, wstring (Path));
+ 	}
+ 
+ 	uint32 File::GetDeviceSectorSize () const
+ 	{
++		if (vc_otg_is_fd (FileHandle))
++		{
++			int slot = vc_otg_slot_from_fd (FileHandle);
++			int n = vc_otg_sector_size (slot);
++			return n > 0 ? (uint32) n : 512;
++		}
+ 		if (Path.IsDevice())
+ 		{
+ #ifdef TC_LINUX
+@@ -113,7 +141,7 @@ namespace VeraCrypt
  			throw_sys_sub_if (ioctl (FileHandle, BLKSSZGET, &blockSize) == -1, wstring (Path));
  			return blockSize;
  
@@ -444,7 +494,7 @@ index 98108af..4bc32ce 100644
  			uint32 blockSize;
  			throw_sys_sub_if (ioctl (FileHandle, DKIOCGETBLOCKSIZE, &blockSize) == -1, wstring (Path));
  			return blockSize;
-@@ -137,6 +141,9 @@ namespace VeraCrypt
+@@ -137,6 +165,9 @@ namespace VeraCrypt
  			throw_sys_sub_if (ioctl (FileHandle, DKIOCGMEDIAINFO, &mediaInfo) == -1, wstring (Path));
  			return mediaInfo.dki_lbsize;
  
@@ -454,7 +504,7 @@ index 98108af..4bc32ce 100644
  #else
  #	error GetDeviceSectorSize()
  #endif
-@@ -156,7 +163,7 @@ namespace VeraCrypt
+@@ -156,7 +187,7 @@ namespace VeraCrypt
  		tr.ReadLine (line);
  		return StringConverter::ToUInt64 (line) * GetDeviceSectorSize();
  
@@ -463,7 +513,18 @@ index 98108af..4bc32ce 100644
  
  #ifndef DKIOCGETBASE
  #	define DKIOCGETBASE _IOR('d', 73, uint64)
-@@ -209,7 +216,7 @@ namespace VeraCrypt
+@@ -205,11 +236,18 @@ namespace VeraCrypt
+ 	{
+ 		if_debug (ValidateState());
+ 
++		if (vc_otg_is_fd (FileHandle))
++		{
++			int64_t n = vc_otg_size (vc_otg_slot_from_fd (FileHandle));
++			throw_sys_sub_if (n < 0, wstring (Path));
++			return (uint64) n;
++		}
++
+ 		// BSD does not support seeking to the end of a device
  #ifdef TC_BSD
  		if (Path.IsBlockDevice() || Path.IsCharacterDevice())
  		{
@@ -472,3 +533,234 @@ index 98108af..4bc32ce 100644
  			uint32 blockSize;
  			uint64 blockCount;
  			throw_sys_sub_if (ioctl (FileHandle, DKIOCGETBLOCKSIZE, &blockSize) == -1, wstring (Path));
+@@ -270,6 +308,24 @@ namespace VeraCrypt
+ 
+ 	void File::Open (const FilePath &path, FileOpenMode mode, FileShareMode shareMode, FileOpenFlags flags)
+ 	{
++		string pathStr = string (path);
++		if (vc_otg_is_path (pathStr.c_str ()))
++		{
++			int slot = vc_otg_slot (pathStr.c_str ());
++			if (slot < 0 || !vc_otg_ready (slot))
++			{
++				errno = ENODEV;
++				throw_sys_sub_if (true, wstring (path));
++			}
++			Path = path;
++			mFileOpenFlags = flags;
++			FileHandle = vc_otg_fake_fd (slot);
++			SharedHandle = true;
++			FileIsOpen = true;
++			vc_otg_seek (slot, 0);
++			return;
++		}
++
+ #ifdef TC_LINUX
+ 		int sysFlags = O_LARGEFILE;
+ #else
+@@ -371,6 +427,15 @@ namespace VeraCrypt
+ #ifdef TC_TRACE_FILE_OPERATIONS
+ 		TraceFileOperation (FileHandle, Path, false, buffer.Size());
+ #endif
++		if (vc_otg_is_fd (FileHandle))
++		{
++			int slot = vc_otg_slot_from_fd (FileHandle);
++			uint64_t pos = vc_otg_tell (slot);
++			int n = vc_otg_read_at (slot, pos, buffer, buffer.Size ());
++			throw_sys_sub_if (n < 0, wstring (Path));
++			vc_otg_seek (slot, pos + (uint64_t) n);
++			return (uint64) n;
++		}
+ 		ssize_t bytesRead = read (FileHandle, buffer, buffer.Size());
+ 		throw_sys_sub_if (bytesRead == -1, wstring (Path));
+ 
+@@ -384,6 +449,12 @@ namespace VeraCrypt
+ #ifdef TC_TRACE_FILE_OPERATIONS
+ 		TraceFileOperation (FileHandle, Path, false, buffer.Size(), position);
+ #endif
++		if (vc_otg_is_fd (FileHandle))
++		{
++			int n = vc_otg_read_at (vc_otg_slot_from_fd (FileHandle), position, buffer, buffer.Size ());
++			throw_sys_sub_if (n < 0, wstring (Path));
++			return (uint64) n;
++		}
+ 		ssize_t bytesRead = pread (FileHandle, buffer, buffer.Size(), position);
+ 		throw_sys_sub_if (bytesRead == -1, wstring (Path));
+ 
+@@ -393,6 +464,11 @@ namespace VeraCrypt
+ 	void File::SeekAt (uint64 position) const
+ 	{
+ 		if_debug (ValidateState());
++		if (vc_otg_is_fd (FileHandle))
++		{
++			vc_otg_seek (vc_otg_slot_from_fd (FileHandle), position);
++			return;
++		}
+ 		throw_sys_sub_if (lseek (FileHandle, position, SEEK_SET) == -1, wstring (Path));
+ 	}
+ 
+@@ -400,6 +476,17 @@ namespace VeraCrypt
+ 	{
+ 		if_debug (ValidateState());
+ 
++		if (vc_otg_is_fd (FileHandle))
++		{
++			int slot = vc_otg_slot_from_fd (FileHandle);
++			int64_t n = vc_otg_size (slot);
++			throw_sys_sub_if (n < 0, wstring (Path));
++			int64_t pos = n + offset;
++			throw_sys_sub_if (pos < 0, wstring (Path));
++			vc_otg_seek (slot, (uint64_t) pos);
++			return;
++		}
++
+ 		// BSD does not support seeking to the end of a device
+ #ifdef TC_BSD
+ 		if (Path.IsBlockDevice() || Path.IsCharacterDevice())
+@@ -415,6 +502,8 @@ namespace VeraCrypt
+ 	void File::SetLength (uint64 length) const
+ 	{
+ 		if_debug (ValidateState());
++		if (vc_otg_is_fd (FileHandle))
++			throw ParameterIncorrect (SRC_POS);
+ 		throw_sys_sub_if (ftruncate (FileHandle, length) == -1, wstring (Path));
+ 	}
+ 
+@@ -425,6 +514,15 @@ namespace VeraCrypt
+ #ifdef TC_TRACE_FILE_OPERATIONS
+ 		TraceFileOperation (FileHandle, Path, true, buffer.Size());
+ #endif
++		if (vc_otg_is_fd (FileHandle))
++		{
++			int slot = vc_otg_slot_from_fd (FileHandle);
++			uint64_t pos = vc_otg_tell (slot);
++			int n = vc_otg_write_at (slot, pos, buffer, buffer.Size ());
++			throw_sys_sub_if (n != (int) buffer.Size (), wstring (Path));
++			vc_otg_seek (slot, pos + (uint64_t) n);
++			return;
++		}
+ 		throw_sys_sub_if (write (FileHandle, buffer, buffer.Size()) != (ssize_t) buffer.Size(), wstring (Path));
+ 	}
+ 
+@@ -435,6 +533,12 @@ namespace VeraCrypt
+ #ifdef TC_TRACE_FILE_OPERATIONS
+ 		TraceFileOperation (FileHandle, Path, true, buffer.Size(), position);
+ #endif
++		if (vc_otg_is_fd (FileHandle))
++		{
++			int n = vc_otg_write_at (vc_otg_slot_from_fd (FileHandle), position, buffer, buffer.Size ());
++			throw_sys_sub_if (n != (int) buffer.Size (), wstring (Path));
++			return;
++		}
+ 		throw_sys_sub_if (pwrite (FileHandle, buffer, buffer.Size(), position) != (ssize_t) buffer.Size(), wstring (Path));
+ 	}
+ }
+diff --git a/src/Volume/EncryptionThreadPool.cpp b/ports/overlay/src/Volume/EncryptionThreadPool.cpp
+index a7f4a4c..d9faef8 100644
+--- a/src/Volume/EncryptionThreadPool.cpp
++++ b/ports/overlay/src/Volume/EncryptionThreadPool.cpp
+@@ -22,11 +22,17 @@
+ #include "Platform/SyncEvent.h"
+ #include "Platform/SystemLog.h"
+ #include "Common/Crypto.h"
+-#include "EncryptionThreadPool.h"
+-#include "Pkcs5Kdf.h"
++#include "Volume/EncryptionThreadPool.h"
++#include "Volume/Pkcs5Kdf.h"
+ 
+ namespace VeraCrypt
+ {
++	/* VC Port: phones Stop() the pool when idle while workers still poll
++	 * StopPending (upstream only stops at exit). The header keeps upstream's
++	 * volatile bool; every access here is atomic so it is not a data race. */
++#define StopIsPending() __atomic_load_n ((const bool *) &StopPending, __ATOMIC_ACQUIRE)
++#define SetStopPending(value) __atomic_store_n ((bool *) &StopPending, (value), __ATOMIC_RELEASE)
++
+ 	EncryptionThreadPool::KeyDerivationWorkItem::KeyDerivationWorkItem (shared_ptr <Pkcs5Kdf> kdf, size_t derivedKeySize)
+ 		: Completed (false), DerivedKey (derivedKeySize), Kdf (kdf), Processed (false), Result (0)
+ 	{
+@@ -229,7 +235,14 @@ namespace VeraCrypt
+ 		if (cpuCount > MaxThreadCount)
+ 			cpuCount = MaxThreadCount;
+ 
+-		StopPending = false;
++#if defined (TC_ANDROID) || defined (TC_IOS)
++		/* Two workers. AES-XTS on a phone is memory-bound here, so the
++		 * other cores stay asleep instead of each keeping a stack. */
++		if (cpuCount > 2)
++			cpuCount = 2;
++#endif
++
++		SetStopPending (false);
+ 		DequeuePosition = 0;
+ 		EnqueuePosition = 0;
+ 
+@@ -238,6 +251,10 @@ namespace VeraCrypt
+ 			WorkItemQueue[i].State.Set (WorkItem::State::Free);
+ 		}
+ 
++		/* Stop() already joined these. Joining them again throws and
++		 * leaves the pool marked running with no workers. */
++		RunningThreads.clear();
++
+ 		try
+ 		{
+ 			for (ThreadCount = 0; ThreadCount < cpuCount; ++ThreadCount)
+@@ -274,15 +291,27 @@ namespace VeraCrypt
+ 		if (!ThreadPoolRunning)
+ 			return;
+ 
+-		StopPending = true;
++		SetStopPending (true);
+ 		WorkItemReadyEvent.Signal();
+ 
+-		foreach_ref (const Thread &thread, RunningThreads)
++		/* Join off to the side. One failed join must not skip the
++		 * others or clear StopPending while a worker is still in the loop. */
++		list < shared_ptr <Thread> > threads;
++		threads.swap (RunningThreads);
++
++		foreach_ref (const Thread &thread, threads)
+ 		{
+-			thread.Join();
++			try
++			{
++				thread.Join();
++			}
++			catch (...)
++			{
++			}
+ 		}
+ 
+ 		ThreadCount = 0;
++		SetStopPending (false);
+ 		ThreadPoolRunning = false;
+ 	}
+ 
+@@ -292,7 +321,7 @@ namespace VeraCrypt
+ 		{
+ 			WorkItem *workItem;
+ 
+-			while (!StopPending)
++			while (!StopIsPending ())
+ 			{
+ 				{
+ 					ScopeLock lock (DequeueMutex);
+@@ -302,7 +331,7 @@ namespace VeraCrypt
+ 					if (DequeuePosition >= QueueSize)
+ 						DequeuePosition = 0;
+ 
+-					while (!StopPending && workItem->State != WorkItem::State::Ready)
++					while (!StopIsPending () && workItem->State != WorkItem::State::Ready)
+ 					{
+ 						WorkItemReadyEvent.Wait();
+ 					}
+@@ -310,7 +339,7 @@ namespace VeraCrypt
+ 					workItem->State.Set (WorkItem::State::Busy);
+ 				}
+ 
+-				if (StopPending)
++				if (StopIsPending ())
+ 					break;
+ 
+ 				try

@@ -13,7 +13,6 @@
 #ifndef TC_HEADER_Volume_EncryptionThreadPool
 #define TC_HEADER_Volume_EncryptionThreadPool
 
-#include <atomic>
 #include "Platform/Platform.h"
 #include "EncryptionMode.h"
 
@@ -115,8 +114,7 @@ namespace VeraCrypt
 		// Orders KDF outstanding-count transitions against no-outstanding event updates.
 		static Mutex KeyDerivationCompletionMutex;
 		static list < shared_ptr <Thread> > RunningThreads;
-		/* Atomic: phones Stop() the pool when idle while workers poll it. */
-		static std::atomic<bool> StopPending;
+		static volatile bool StopPending;
 		static size_t ThreadCount;
 		static volatile bool ThreadPoolRunning;
 		static SyncEvent WorkItemCompletedEvent;

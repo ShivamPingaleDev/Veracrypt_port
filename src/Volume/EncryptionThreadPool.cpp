@@ -229,13 +229,6 @@ namespace VeraCrypt
 		if (cpuCount > MaxThreadCount)
 			cpuCount = MaxThreadCount;
 
-#if defined (TC_ANDROID) || defined (TC_IOS)
-		/* Two workers. AES-XTS on a phone is memory-bound here, so the
-		 * other cores stay asleep instead of each keeping a stack. */
-		if (cpuCount > 2)
-			cpuCount = 2;
-#endif
-
 		StopPending = false;
 		DequeuePosition = 0;
 		EnqueuePosition = 0;
@@ -244,10 +237,6 @@ namespace VeraCrypt
 		{
 			WorkItemQueue[i].State.Set (WorkItem::State::Free);
 		}
-
-		/* Stop() already joined these. Joining them again throws and
-		 * leaves the pool marked running with no workers. */
-		RunningThreads.clear();
 
 		try
 		{
@@ -288,24 +277,12 @@ namespace VeraCrypt
 		StopPending = true;
 		WorkItemReadyEvent.Signal();
 
-		/* Join off to the side. One failed join must not skip the
-		 * others or clear StopPending while a worker is still in the loop. */
-		list < shared_ptr <Thread> > threads;
-		threads.swap (RunningThreads);
-
-		foreach_ref (const Thread &thread, threads)
+		foreach_ref (const Thread &thread, RunningThreads)
 		{
-			try
-			{
-				thread.Join();
-			}
-			catch (...)
-			{
-			}
+			thread.Join();
 		}
 
 		ThreadCount = 0;
-		StopPending = false;
 		ThreadPoolRunning = false;
 	}
 
@@ -419,7 +396,7 @@ namespace VeraCrypt
 	}
 
 	volatile bool EncryptionThreadPool::ThreadPoolRunning = false;
-	std::atomic<bool> EncryptionThreadPool::StopPending (false);
+	volatile bool EncryptionThreadPool::StopPending = false;
 
 	size_t EncryptionThreadPool::ThreadCount;
 

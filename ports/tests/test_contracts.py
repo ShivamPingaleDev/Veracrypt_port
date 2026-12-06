@@ -125,10 +125,11 @@ class VersionMatrixTests(unittest.TestCase):
         self.assertIn("'x86'", debug)
         self.assertIn("x86_64", debug)
         self.assertIn("-Wl,--gc-sections", read("ports/shared/CMakeLists.txt"))
-        pool = read("src/Volume/EncryptionThreadPool.cpp")
+        pool = read("ports/overlay/src/Volume/EncryptionThreadPool.cpp")
         self.assertIn("TC_ANDROID", pool)
         self.assertIn("cpuCount > 2", pool)
         self.assertIn("RunningThreads.clear()", pool)
+        self.assertIn("__atomic_load_n", pool)  # StopPending polled while phones Stop() the pool
         self.assertIn("threads.swap (RunningThreads)", pool)
         self.assertIn("abortOnError true", gradle)
         self.assertIn("VC_PORT_RELEASE_STORE_FILE", gradle)
