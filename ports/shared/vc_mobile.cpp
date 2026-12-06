@@ -835,6 +835,8 @@ static int fat_parse_dir (const uint8_t *dir, size_t bytes, VcDirEntry *entries,
 			memset (ext, 0, sizeof (ext));
 			memcpy (base, &dir[i], 8);
 			memcpy (ext, &dir[i + 8], 3);
+			if ((uint8_t) base[0] == 0x05)
+				base[0] = (char) 0xE5; /* FAT stores a leading 0xE5 as 0x05 */
 			for (int n = 7; n >= 0 && base[n] == ' '; --n)
 				base[n] = 0;
 			for (int n = 2; n >= 0 && ext[n] == ' '; --n)
@@ -1321,6 +1323,20 @@ static uint8_t fat_lfn_checksum (const uint8_t *short11)
 	return sum;
 }
 
+/* One byte of a generated 8.3 name, or 0 to skip it. Bytes of a UTF-8
+ * sequence become '_' (the long name carries the real text), so the short
+ * entry never starts with 0xE5, the FAT deleted-entry marker (issue #76). */
+static unsigned char fat_short_char (unsigned char c)
+{
+	if (c <= 32 || c == 0x7F || c == '.' || strchr ("\"+,:;=[]/*|\\<>?", c))
+		return 0;
+	if (c >= 0x80)
+		return '_';
+	if (c >= 'a' && c <= 'z')
+		c = (unsigned char) (c - 32);
+	return c;
+}
+
 static void fat_make_short11 (const char *name, uint8_t short11[11])
 {
 	memset (short11, ' ', 11);
@@ -1329,11 +1345,9 @@ static void fat_make_short11 (const char *name, uint8_t short11[11])
 	int b = 0;
 	for (const char *p = name; p < baseEnd && b < 8; ++p)
 	{
-		unsigned char c = (unsigned char) *p;
-		if (c <= 32 || strchr ("+,:;=[]/*|\\<>?", c))
+		unsigned char c = fat_short_char ((unsigned char) *p);
+		if (!c)
 			continue;
-		if (c >= 'a' && c <= 'z')
-			c = (unsigned char) (c - 32);
 		short11[b++] = c;
 	}
 	if (b == 0)
@@ -1348,11 +1362,9 @@ static void fat_make_short11 (const char *name, uint8_t short11[11])
 		int e = 0;
 		for (const char *p = dot + 1; *p && e < 3; ++p)
 		{
-			unsigned char c = (unsigned char) *p;
-			if (c <= 32 || strchr ("+,:;=[]/*|\\<>?", c))
+			unsigned char c = fat_short_char ((unsigned char) *p);
+			if (!c)
 				continue;
-			if (c >= 'a' && c <= 'z')
-				c = (unsigned char) (c - 32);
 			short11[8 + e++] = c;
 		}
 	}
@@ -2645,13 +2657,17 @@ int vc_backup_headers (const char *volume_path, const char *backup_path,
 			return VC_ERR_PASSWORD;
 		SecureBuffer headerBuf (volume->GetLayout ()->GetHeaderSize ());
 		volume->GetHeader ()->EncryptNew (headerBuf, salt, headerKey, kdf);
-		File backup;
-		backup.Open (backup_path, File::CreateWrite, File::ShareNone);
-		backup.Write (headerBuf);
 		SecureBuffer dummy (headerBuf.Size ());
 		if (fill_rand (dummy.Ptr (), dummy.Size ()) != 0)
 			return VC_ERR_IO;
-		backup.Write (dummy);
+		/* Same layout as a desktop backup: outer header first, nested header
+		 * second, random bytes in the slot that was not opened. A nested
+		 * header must never sit in the outer slot (issue #72). */
+		const bool nested = volume->GetType () == VolumeType::Hidden;
+		File backup;
+		backup.Open (backup_path, File::CreateWrite, File::ShareNone);
+		backup.Write (nested ? dummy : headerBuf);
+		backup.Write (nested ? headerBuf : dummy);
 		backup.Close ();
 		volume->Close ();
 		return VC_OK;
@@ -2681,7 +2697,18 @@ int vc_restore_headers (const char *volume_path, const char *backup_path,
 	try
 	{
 		WorkerUse workers;
-		SecureBuffer headerBuf (TC_VOLUME_HEADER_SIZE);
+		shared_ptr <VolumePassword> pw (new VolumePassword (
+			reinterpret_cast <const uint8 *> (password ? password : ""), password_len));
+		shared_ptr <KeyfileList> keys = MakeKeyfilesFrom (keyfiles, keyfile_count);
+		if (keys)
+			pw = Keyfile::ApplyListToPassword (keys, pw);
+
+		/* Candidate headers: the volume's two embedded backup slots, or the
+		 * two 64 KiB blocks of a backup file (outer, then nested). */
+		SecureBuffer cand0 (TC_VOLUME_HEADER_SIZE);
+		SecureBuffer cand1 (TC_VOLUME_HEADER_SIZE);
+		SecureBuffer *candidates[2] = { &cand0, &cand1 };
+		bool have[2] = { false, false };
 		if (!backup_path || !backup_path[0])
 		{
 			File volume;
@@ -2690,58 +2717,55 @@ int vc_restore_headers (const char *volume_path, const char *backup_path,
 				shared_ptr <VolumeLayout> (new VolumeLayoutV2Normal ()),
 				shared_ptr <VolumeLayout> (new VolumeLayoutV2Hidden ())
 			};
-			int got = 0;
-			for (int i = 0; i < 2 && !got; ++i)
+			for (int i = 0; i < 2; ++i)
 			{
 				int off = tryLayouts[i]->GetBackupHeaderOffset ();
 				if (off >= 0)
 					volume.SeekAt ((uint64) off);
 				else
 					volume.SeekEnd (off);
-				if (volume.Read (headerBuf) == TC_VOLUME_HEADER_SIZE)
-					got = 1;
+				have[i] = volume.Read (*candidates[i]) == TC_VOLUME_HEADER_SIZE;
 			}
 			volume.Close ();
-			if (!got)
-				return VC_ERR_IO;
 		}
 		else
 		{
 			File backup;
 			backup.Open (backup_path, File::OpenRead, File::ShareRead);
-			if (backup.Length () < TC_VOLUME_HEADER_SIZE)
+			uint64 len = backup.Length ();
+			if (len < TC_VOLUME_HEADER_SIZE)
 				return VC_ERR_FORMAT;
-			backup.Read (headerBuf);
+			have[0] = backup.Read (*candidates[0]) == TC_VOLUME_HEADER_SIZE;
+			if (len >= 2 * (uint64) TC_VOLUME_HEADER_SIZE)
+				have[1] = backup.Read (*candidates[1]) == TC_VOLUME_HEADER_SIZE;
 			backup.Close ();
 		}
+		if (!have[0] && !have[1])
+			return VC_ERR_IO;
 
-		shared_ptr <VolumePassword> pw (new VolumePassword (
-			reinterpret_cast <const uint8 *> (password ? password : ""), password_len));
-		shared_ptr <KeyfileList> keys = MakeKeyfilesFrom (keyfiles, keyfile_count);
-		if (keys)
-			pw = Keyfile::ApplyListToPassword (keys, pw);
-
-		shared_ptr <VolumeLayout> layouts[2] = {
-			shared_ptr <VolumeLayout> (new VolumeLayoutV2Normal ()),
-			shared_ptr <VolumeLayout> (new VolumeLayoutV2Hidden ())
-		};
-		shared_ptr <VolumeLayout> found;
 		shared_ptr <VolumeHeader> header;
-		for (int i = 0; i < 2; ++i)
+		for (int c = 0; c < 2 && !header; ++c)
 		{
-			shared_ptr <VolumeHeader> candidate = layouts[i]->GetHeader ();
-			if (candidate->Decrypt (headerBuf, *pw, pim, shared_ptr <Pkcs5Kdf> (),
-				layouts[i]->GetSupportedKeyDerivationFunctions (),
-				layouts[i]->GetSupportedEncryptionAlgorithms (),
-				layouts[i]->GetSupportedEncryptionModes ()))
-			{
+			if (!have[c])
+				continue;
+			shared_ptr <VolumeLayout> probe (new VolumeLayoutV2Normal ());
+			shared_ptr <VolumeHeader> candidate = probe->GetHeader ();
+			if (candidate->Decrypt (*candidates[c], *pw, pim, shared_ptr <Pkcs5Kdf> (),
+				probe->GetSupportedKeyDerivationFunctions (),
+				probe->GetSupportedEncryptionAlgorithms (),
+				probe->GetSupportedEncryptionModes ()))
 				header = candidate;
-				found = layouts[i];
-				break;
-			}
 		}
-		if (!header || !found)
+		if (!header)
 			return VC_ERR_PASSWORD;
+		/* The header's own type picks the slots it is written to, never the
+		 * slot it was read from (issue #72). A nested header records its own
+		 * size in HiddenVolumeDataSize; an outer header has 0 there. */
+		shared_ptr <VolumeLayout> found;
+		if (header->GetHiddenVolumeDataSize () != 0)
+			found.reset (new VolumeLayoutV2Hidden ());
+		else
+			found.reset (new VolumeLayoutV2Normal ());
 
 		shared_ptr <Pkcs5Kdf> kdf = header->GetPkcs5Kdf ();
 		SecureBuffer salt (VolumeHeader::GetSaltSize ());
