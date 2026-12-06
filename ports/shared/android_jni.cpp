@@ -284,6 +284,12 @@ Java_dev_shivampingale_vcport_NativeBridge_closeVolume(JNIEnv *, jobject, jlong 
 		vc_close(reinterpret_cast<VcVolume *>(handle));
 }
 
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_closeAllVolumes(JNIEnv *, jobject)
+{
+	return (jint) vc_close_all();
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_dev_shivampingale_vcport_NativeBridge_flushVolume(JNIEnv *, jobject, jlong handle)
 {

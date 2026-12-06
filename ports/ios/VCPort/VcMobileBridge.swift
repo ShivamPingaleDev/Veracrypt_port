@@ -62,8 +62,17 @@ enum VcMobileBridge {
         }
     }
 
+    /// Safe while a copy runs on another queue: the copy stops at the next
+    /// cluster and returns -11, then the volume is flushed and freed. Calling
+    /// it again, or any call with the old handle afterwards, is harmless.
     static func close(_ handle: OpaquePointer) {
         vc_close(handle)
+    }
+
+    /// Panic: close every open volume at once. Returns how many were open.
+    @discardableResult
+    static func closeAll() -> Int32 {
+        vc_close_all()
     }
 
     static func flush(_ handle: OpaquePointer) {

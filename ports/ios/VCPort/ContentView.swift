@@ -1927,6 +1927,7 @@ struct ContentView: View {
         case -1: return coded(rc, "Could not extract \(name). Read failed.")
         case -2: return coded(rc, "Could not extract \(name). Wrong password or header.")
         case -3: return coded(rc, "Could not extract \(name). The file is not in this folder.")
+        case -11: return coded(rc, "Stopped extracting \(name) because the volume closed.")
         default: return "Could not extract \(name) (code \(rc))."
         }
     }
@@ -1942,6 +1943,7 @@ struct ContentView: View {
         case -3: return coded(rc, "A file named \(name) already exists in this folder.")
         case -1: return coded(rc, "Could not copy \(name) into the volume.")
         case -2: return coded(rc, "Could not copy \(name). Wrong password or header.")
+        case -11: return coded(rc, "Stopped copying \(name) because the volume closed. Nothing partial was left in it.")
         default: return "Could not copy \(name) (code \(rc))."
         }
     }

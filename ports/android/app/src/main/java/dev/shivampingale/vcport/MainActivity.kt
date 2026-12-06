@@ -3477,6 +3477,7 @@ class MainActivity : AppCompatActivity() {
             -1 -> coded(rc, "Could not extract $name. Read failed.")
             -2 -> coded(rc, "Could not extract $name. Wrong password or header.")
             -3 -> coded(rc, "Could not extract $name. The file is not in this folder.")
+            -11 -> coded(rc, "Stopped extracting $name because the volume closed.")
             else -> "Could not extract $name (code $rc)."
         }
     }
@@ -3492,6 +3493,7 @@ class MainActivity : AppCompatActivity() {
             -3 -> coded(rc, "A file named $name already exists in this folder.")
             -1 -> coded(rc, "Could not copy $name into the volume.")
             -2 -> coded(rc, "Could not copy $name. Wrong password or header.")
+            -11 -> coded(rc, "Stopped copying $name because the volume closed. Nothing partial was left in it.")
             else -> "Could not copy $name (code $rc)."
         }
     }

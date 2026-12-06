@@ -16,6 +16,10 @@ extern "C" {
 #endif
 
 /* 1 = exFAT boot OEM, 0 = not exFAT, <0 = I/O error. */
+/* Internal. Nonzero once vc_close has started on this volume. Long loops
+ * check it between clusters and back out cleanly. */
+int vc_cancel_requested (VcVolume *volume);
+
 int vc_exfat_probe (VcVolume *volume);
 int vc_exfat_format (VcVolume *volume, uint64_t data_bytes);
 
