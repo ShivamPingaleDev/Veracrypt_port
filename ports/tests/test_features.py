@@ -1024,8 +1024,17 @@ class PreviewPanicAndSaveBlockTests(unittest.TestCase):
             self.assertNotIn("autoSave", body)
             self.assertNotIn("saveAllMounted", body)
             self.assertNotIn("saveAndCloseMounted", body)
-        self.assertIn("closeMountedVolume()", function_body(android, "panicWipe"))
-        self.assertIn("closeVolume()", function_body(ios, "panicWipe"))
+        # Panic closes through closeAllForPanic() (PR 89), which must close
+        # without save-back too.
+        panic_a = function_body(android, "panicWipe")
+        if "closeAllForPanic()" in panic_a:
+            panic_a = function_body(android, "closeAllForPanic")
+            self.assertNotIn("saveAllMounted", panic_a)
+        self.assertIn("closeMountedVolume()", panic_a)
+        panic_i = function_body(ios, "panicWipe")
+        if "closeAllForPanic()" in panic_i:
+            panic_i = function_body(ios, "closeAllForPanic")
+        self.assertIn("closeVolume()", panic_i)
 
     def test_leave_saves_before_it_clears(self) -> None:
         android = read("ports/android/app/src/main/java/dev/shivampingale/vcport/MainActivity.kt")
