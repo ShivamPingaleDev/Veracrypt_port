@@ -1909,12 +1909,9 @@ class MainActivity : AppCompatActivity() {
         PanicBus.unregister(panicTarget)
         // The next activity instance cannot see these handles. Close them now so
         // keys do not stay in RAM with no UI left to dismount them (Files-app
-        // sharing on, or a file picker open across a rotation). While busy, a
-        // worker thread may still hold a handle; the per-volume lock and
-        // vc_close_all (PR #88) make closing safe there too.
-        if (!busyState.value &&
-            (mountedVolumesState.value.isNotEmpty() || NativeBridge.isOpen(handleState.value))
-        ) {
+        // sharing on, a file picker open across a rotation, or a task still
+        // running). vc_close_all cancels a running copy before closing.
+        if (mountedVolumesState.value.isNotEmpty() || NativeBridge.isOpen(handleState.value)) {
             transferQueue.requestCancel()
             hideFromFilesApp()
             closeAllForPanic()
@@ -2365,6 +2362,10 @@ class MainActivity : AppCompatActivity() {
      * cancels a running copy once the per-volume lock lands in native code.
      */
     private fun closeAllForPanic() {
+        // Cancel every running copy/wipe and close every live native volume at
+        // once, including any handle this activity no longer lists. Then drop
+        // our own bookkeeping; vc_close on an already-closed handle is a no-op.
+        NativeBridge.closeAllVolumes()
         closeMountedVolume()
     }
 
