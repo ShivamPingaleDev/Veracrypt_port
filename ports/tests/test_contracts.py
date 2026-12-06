@@ -1275,6 +1275,22 @@ class CrossPortGuiParityTests(unittest.TestCase):
 
 
 class SharedNativeContractsTests(unittest.TestCase):
+
+    def test_arm64_keeps_sha256_hardware_path(self) -> None:
+        # CRYPTOPP_DISABLE_X86ASM -> CRYPTOPP_DISABLE_ASM compiles out Sha2.c's
+        # ARMv8 SHA-256 path. v0.3.15 shipped that way on Android and iOS.
+        lists = read("ports/shared/CMakeLists.txt")
+        head = lists.split('include("${CMAKE_CURRENT_SOURCE_DIR}/upstream-sources.cmake")')[0]
+        self.assertNotIn("-DCRYPTOPP_DISABLE_X86ASM", head)
+        self.assertIn("if(NOT _vc_arm64)\n\tadd_definitions(-DCRYPTOPP_DISABLE_X86ASM)", lists)
+        mobile = read("ports/shared/vc_mobile.cpp")
+        self.assertIn("#if CRYPTOPP_BOOL_ARMV8 && defined (CRYPTOPP_DISABLE_ASM)\n#error", mobile)
+        self.assertIn("sha256_armv8.c", read("ports/shared/upstream-sources.cmake"))
+        check = read("ports/scripts/check-arm-accel.sh")
+        self.assertIn("sha256h", check)
+        ci = read(".github/workflows/vcport.yml")
+        self.assertIn("check-arm-accel.sh --apk", ci)
+        self.assertIn("check-arm-accel.sh --ipa", ci)
     def test_wrap_kdf_is_32mib_argon2id(self) -> None:
         wrap = read("ports/shared/vc_wrap.cpp")
         self.assertIn("arc4random_buf", wrap)
