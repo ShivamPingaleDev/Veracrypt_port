@@ -171,7 +171,12 @@ static void close_during_import (const char *fs)
 		vc_close (v);
 		copier.join ();
 		const int r = rc.load ();
-		expect (r == VC_OK || r == VC_ERR_CANCELLED, scope, "import finished or was cancelled");
+		/* Round 0 may close before the copier even starts: the closed handle
+		 * is then refused (VC_ERR_ARGUMENT) and nothing may be written. */
+		const bool refused = round == 0 && r == VC_ERR_ARGUMENT;
+		if (!(r == VC_OK || r == VC_ERR_CANCELLED || refused))
+			printf ("     [%s] round %d import returned %d\n", scope, round, r);
+		expect (r == VC_OK || r == VC_ERR_CANCELLED || refused, scope, "import finished, was cancelled, or was refused before start");
 
 		/* Stale handle: refused before any dereference. */
 		std::vector<VcDirEntry> e (8);
@@ -184,7 +189,11 @@ static void close_during_import (const char *fs)
 		if (!v)
 			return;
 		const bool present = root_has (v, "BIG.BIN");
-		if (r == VC_ERR_CANCELLED)
+		if (refused)
+		{
+			expect (!present, scope, "refused copy left no directory entry");
+		}
+		else if (r == VC_ERR_CANCELLED)
 		{
 			++cancelled;
 			expect (!present, scope, "cancelled copy left no directory entry");
