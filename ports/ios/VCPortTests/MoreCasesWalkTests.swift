@@ -182,11 +182,17 @@ final class MoreCasesWalkTests: XCTestCase {
         let pw = "the-right-password"
         let vol = makeVolume(dir, "pw.hc", pw, fs: "exFAT", mib: 8)
         select(vol)
+        waitUntil(10, "container selected") { onMainValue { t.containerName() } == "pw.hc" }
         typeAndOpen("the-wrong-password")
-        waitUntil(120) { onMainValue { t.status() }.contains("Wrong password") && !onMainValue { t.busy() } }
+        waitUntil(120, "wrong password reported") {
+            onMainValue { t.status() }.contains("Wrong password") && !onMainValue { t.busy() }
+        }
         XCTAssertFalse(onMainValue { t.volumeOpen() })
+        let kept = onMainValue { t.containerName() }
+        print("after wrong password: container='\(kept)' status='\(onMainValue { t.status() })'")
+        XCTAssertFalse(kept.isEmpty, "a wrong password keeps the selected container")
         typeAndOpen(pw)
-        waitUntil(120) { onMainValue { t.volumeOpen() && !t.busy() } }
+        waitUntil(120, "right password opens") { onMainValue { t.volumeOpen() && !t.busy() } }
         dismount()
     }
 
@@ -224,13 +230,14 @@ final class MoreCasesWalkTests: XCTestCase {
         XCTFail("ContentView session hooks were not ready")
     }
 
-    private func waitUntil(_ timeout: TimeInterval, _ pred: () -> Bool) {
+    private func waitUntil(_ timeout: TimeInterval, _ what: String = "", _ pred: () -> Bool) {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if pred() { return }
             pump(0.2)
         }
-        XCTFail("Timed out. Last status: '\(VcPortTesting.shared.status())' entries: \(VcPortTesting.shared.entryNames().count)")
+        XCTFail("Timed out waiting for \(what.isEmpty ? "condition" : what). Last status: '\(VcPortTesting.shared.status())' " +
+                "container: '\(VcPortTesting.shared.containerName())' entries: \(VcPortTesting.shared.entryNames().count)")
     }
 
     private func pump(_ seconds: TimeInterval) {

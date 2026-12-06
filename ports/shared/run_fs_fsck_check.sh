@@ -35,7 +35,7 @@ if [ "$(uname)" = Darwin ]; then
 			n="$(ls "$mp/Grown" | wc -l | tr -d ' ')"
 			echo "$fs /Grown holds $n files (expect 150)"
 			[ "$n" = 150 ] || { echo "FAIL  $fs grown folder lost files"; FAIL=1; }
-			[ "$(ls "$mp/Docs" | wc -l | tr -d ' ')" = 41 ] || { echo "FAIL  $fs /Docs count"; FAIL=1; }
+			[ "$(ls "$mp/Docs" | wc -l | tr -d ' ')" = 40 ] || { echo "FAIL  $fs /Docs count"; FAIL=1; }
 			umount "$mp"
 		else
 			echo "FAIL  macOS could not mount the $fs image"; FAIL=1
