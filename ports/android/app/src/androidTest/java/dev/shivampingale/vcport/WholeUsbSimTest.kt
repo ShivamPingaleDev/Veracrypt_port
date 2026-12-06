@@ -82,9 +82,31 @@ class WholeUsbSimTest {
         assertEquals(0, NativeBridge.exportFile(again, "PHOTOS/NOTE.TXT", out2.absolutePath))
         assertEquals("usb-nested-ok\n", out2.readText())
         NativeBridge.closeVolume(again)
-        OtgBlockStore.release(path)
+        assertTrue("clean release flushes the stick", OtgBlockStore.release(path))
         val dead = NativeBridge.openVolume(path, pw, pim, false, emptyArray(), false)
         assertFalse("released USB slot must not auto-mount", NativeBridge.isOpen(dead))
+
+        // Stick pulled out while the volume is open: the write fails instead of
+        // reporting success, close does not hang or crash, and the slot is gone.
+        val path2 = OtgBlockStore.bindFile(disk, start, part.length(), "MBR partition 1")
+        val live = NativeBridge.openVolume(path2, pw, pim, false, emptyArray(), false)
+        assertTrue(NativeBridge.isOpen(live))
+        OtgBlockStore.markPathGone(path2)
+        assertFalse(OtgBlockStore.isReady(path2))
+        val lost = File(dir, "lost.txt").apply { writeText("never-on-the-stick\n") }
+        assertTrue(NativeBridge.importFile(live, "/", lost.absolutePath, "LOST.TXT") != 0)
+        NativeBridge.closeVolume(live)
+        assertFalse("release after unplug reports the stick was not flushed", OtgBlockStore.release(path2))
+
+        // Plugged back in: opens again only when asked, and earlier files are intact.
+        val path3 = OtgBlockStore.bindFile(disk, start, part.length(), "MBR partition 1")
+        val back = NativeBridge.openVolume(path3, pw, pim, false, emptyArray(), false)
+        assertTrue(NativeBridge.isOpen(back))
+        val out3 = File(dir, "out3.txt")
+        assertEquals(0, NativeBridge.exportFile(back, "PHOTOS/NOTE.TXT", out3.absolutePath))
+        assertEquals("usb-nested-ok\n", out3.readText())
+        NativeBridge.closeVolume(back)
+        OtgBlockStore.release(path3)
     }
 
     private fun fillEntropy() {

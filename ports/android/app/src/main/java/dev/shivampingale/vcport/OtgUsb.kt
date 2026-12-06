@@ -21,7 +21,7 @@ object OtgUsb {
         context.getSystemService(Context.USB_SERVICE) as UsbManager
 
     fun massStorageDevices(context: Context): List<UsbDevice> {
-        return manager(context).deviceList.values.filter { OtgScsiDevice.isMassStorage(it) }
+        return manager(context).deviceList.values.filter { OtgScsi.isMassStorage(it) }
     }
 
     fun sameDevice(a: UsbDevice, b: UsbDevice): Boolean = a.deviceName == b.deviceName
@@ -48,6 +48,36 @@ object OtgUsb {
 
     fun hasPermission(context: Context, device: UsbDevice): Boolean =
         manager(context).hasPermission(device)
+
+    /** Device the system says was unplugged. Only the app's own USB slots react; nothing auto-mounts. */
+    fun registerDetachReceiver(context: Context, onDetached: (UsbDevice) -> Unit): BroadcastReceiver {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent) {
+                if (intent.action != UsbManager.ACTION_USB_DEVICE_DETACHED) return
+                val device = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+                } ?: return
+                onDetached(device)
+            }
+        }
+        // System broadcast: delivered to a not-exported receiver.
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        return receiver
+    }
+
+    /** Still plugged in and still allowed. False after unplug or a revoked grant. */
+    fun stillUsable(context: Context, deviceName: String): Boolean {
+        val dev = manager(context).deviceList.values.firstOrNull { it.deviceName == deviceName } ?: return false
+        return manager(context).hasPermission(dev)
+    }
 
     fun registerPermissionReceiver(
         context: Context,

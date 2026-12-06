@@ -31,6 +31,9 @@ typedef struct VcOtgBackend
 	int64_t (*size) (int slot);
 	int (*sector_size) (int slot);
 	int (*ready) (int slot);
+	/* Push the drive's write cache to media (SCSI SYNCHRONIZE CACHE).
+	 * 0 on success. May be null: then flush is a no-op that succeeds. */
+	int (*flush) (int slot);
 } VcOtgBackend;
 
 void vc_otg_set_backend (const VcOtgBackend *backend);
@@ -44,6 +47,7 @@ int vc_otg_read_at (int slot, uint64_t offset, void *buffer, size_t size);
 int vc_otg_write_at (int slot, uint64_t offset, const void *buffer, size_t size);
 int64_t vc_otg_size (int slot);
 int vc_otg_sector_size (int slot);
+int vc_otg_flush (int slot);
 void vc_otg_seek (int slot, uint64_t position);
 uint64_t vc_otg_tell (int slot);
 

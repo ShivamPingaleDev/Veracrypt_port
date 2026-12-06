@@ -4,6 +4,9 @@ Release notes by version. The git commit list from Veracrypt_port is in [HISTORY
 
 ## Unreleased
 
+- Android USB drives: whole-disk USB (raw/fully encrypted sticks and partitions) now handles drives of 2 TiB and more (READ CAPACITY/READ/WRITE 16), refuses odd block sizes and hostile partition tables, sends multi-sector commands, and flushes the stick's cache (SYNCHRONIZE CACHE) on save and close. Pulling the stick out, or losing its USB permission, closes the volumes on it, says so, and never remounts by itself. Panic closes USB connections and forgets the device names. (#6, #19, #56)
+- Android containers on a USB drive, SD card or cloud picked through Files: a save no longer overwrites a file that was changed, replaced or re-keyed elsewhere since it was opened, and a save to a drive that was unplugged is kept. A card offers Save again, Save as copy, or Discard. Nothing about the source is stored on disk.
+
 - This line has **no** fingerprint / Face ID extra. `experimental-biometrics` is **stale**. Live Check for updates is not here.
 
 - [HISTORY.md](HISTORY.md) copies the Veracrypt_port git commit list so the VCPort phone tree has the same history as the full repo.
