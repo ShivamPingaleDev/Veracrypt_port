@@ -27,7 +27,6 @@ add_definitions(
 	-D_FILE_OFFSET_BITS=64
 	-D_LARGEFILE_SOURCE
 	-DARGON2_NO_THREADS
-	-DCRYPTOPP_DISABLE_X86ASM
 	-DTC_PORT_NO_TOKEN
 )
 if(ANDROID)
@@ -69,6 +68,15 @@ include_directories(
 )
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/upstream-sources.cmake")
+# CRYPTOPP_DISABLE_X86ASM also defines CRYPTOPP_DISABLE_ASM, which makes Sha2.c
+# compile out every optimized SHA-256 path, including the ARMv8 SHA-256 one.
+# Keep it off on arm64 (as upstream's src/Makefile does) so sha256_armv8.c is
+# actually used. Other uses of the macro are x86_64-only, so arm64 only gains
+# the SHA-256 hardware path. x86 and x86_64 slices still need it: the NDK and
+# host CI never assemble upstream's x86 .asm files.
+if(NOT _vc_arm64)
+	add_definitions(-DCRYPTOPP_DISABLE_X86ASM)
+endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/overlay.cmake")
 
 add_library(vc_mobile STATIC
@@ -181,11 +189,31 @@ elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
 	endif()
 	add_executable(vc_lifecycle_test test_lifecycle_main.cpp)
 	target_link_libraries(vc_lifecycle_test PRIVATE vc_mobile Threads::Threads)
+	add_executable(vc_close_race_test test_close_race_main.cpp)
+	target_link_libraries(vc_close_race_test PRIVATE vc_mobile Threads::Threads)
 	add_executable(vc_crypto_safety_test test_crypto_safety_main.cpp mobile_mocks.cpp)
 	target_link_libraries(vc_crypto_safety_test PRIVATE vc_mobile Threads::Threads)
+	# FAT/exFAT and header integrity regressions (issues #14 #57 #69 #72 #76)
+	add_executable(vc_fs_integrity_test test_fs_integrity_main.cpp)
+	target_link_libraries(vc_fs_integrity_test PRIVATE vc_mobile Threads::Threads)
+	# Dumps decrypted FAT/exFAT images for the OS checkers (run_fs_fsck_check.sh)
+	add_executable(vc_fs_dump test_fs_dump_main.cpp)
+	target_link_libraries(vc_fs_dump PRIVATE vc_mobile Threads::Threads)
 	option(VC_ENABLE_ASAN "ASan+UBSan on vc_crypto_safety_test (do not mix with Valgrind)" OFF)
 	if(VC_ENABLE_ASAN)
 		target_compile_options(vc_crypto_safety_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
 		target_link_options(vc_crypto_safety_test PRIVATE -fsanitize=address,undefined)
+	endif()
+	# Sanitizers for the close-race test cover the library too, since the
+	# use-after-free it guards against happens inside vc_mobile.
+	option(VC_ENABLE_TSAN "TSan on vc_mobile + vc_close_race_test" OFF)
+	if(VC_ENABLE_ASAN)
+		target_compile_options(vc_mobile PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+		target_compile_options(vc_close_race_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+		target_link_options(vc_close_race_test PRIVATE -fsanitize=address,undefined)
+	elseif(VC_ENABLE_TSAN)
+		target_compile_options(vc_mobile PRIVATE -fsanitize=thread)
+		target_compile_options(vc_close_race_test PRIVATE -fsanitize=thread)
+		target_link_options(vc_close_race_test PRIVATE -fsanitize=thread)
 	endif()
 endif()

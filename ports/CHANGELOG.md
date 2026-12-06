@@ -2,7 +2,24 @@
 
 Release notes by version. The git commit list from Veracrypt_port is in [HISTORY.md](HISTORY.md).
 
-## Unreleased
+## 0.3.16
+
+Alpha. Same `applicationId` as 0.3.15; this install replaces the old one. Not 1.0, not a store build.
+
+- Android container save-back is crash-safe: it writes a copy beside the original and swaps it in, so a crash or a full disk no longer truncates the container.
+- Panic, screen lock and idle close a volume safely while a copy is still running. Panic wipe is faster on both phones and drops picked files, grants and typed secrets.
+- Long wrap names, Files provider IDs and emoji passwords are hardened (standard UTF-8 to match desktop VeraCrypt).
+- FAT/exFAT: emoji file names are kept, exFAT folders can be created inside folders and grow past about 32 files, FAT short names stay unique past ~99, and several corruption bugs are fixed (#76 #69 #14 #57 #72). The written volumes pass macOS fsck_msdos and fsck_exfat.
+- iOS stores accented names precomposed (NFC), and a wrong password no longer clears the selected container.
+- arm64 Android and iOS use the ARMv8 SHA-256 instructions.
+- GitHub Release ships `VCPort-0.3.16.apk` (production build), `VCPort-0.3.16-debug.apk`, and `VCPort-0.3.16-unsigned-preview.ipa`. APKs stay debug-signed previews until you set a release keystore.
+
+- iOS: containers picked in Files, including files on a USB drive (FAT, exFAT, APFS), now save back to that file. Before, edits and password changes stayed in the app copy and were dropped at dismount (#11). Open in from another app copies in first (#42).
+- iOS save-back: containers up to 512 MiB are written in full beside the original and swapped in. Bigger ones, and drives that only grant the picked file, get just the changed 1 MiB chunks written in place, headers last, flushed to the device and read back. A save refuses to write when the drive is unplugged or the file changed outside VC Port.
+- iOS: a failed save keeps the slot open with a **Save again** banner; a second Dismount drops the changes (#5). Move from device deletes the originals only after the container is saved (#71).
+- iOS: every Files grant is released on Remove, session reset, and Panic (#61). The pick is remembered in memory only, so an unplugged drive can be found again in the same session; nothing is written to disk.
+- Android USB drives: whole-disk USB (raw/fully encrypted sticks and partitions) now handles drives of 2 TiB and more (READ CAPACITY/READ/WRITE 16), refuses odd block sizes and hostile partition tables, sends multi-sector commands, and flushes the stick's cache (SYNCHRONIZE CACHE) on save and close. Pulling the stick out, or losing its USB permission, closes the volumes on it, says so, and never remounts by itself. Panic closes USB connections and forgets the device names. (#6, #19, #56)
+- Android containers on a USB drive, SD card or cloud picked through Files: a save no longer overwrites a file that was changed, replaced or re-keyed elsewhere since it was opened, and a save to a drive that was unplugged is kept. A card offers Save again, Save as copy, or Discard. Nothing about the source is stored on disk.
 
 - This line has **no** fingerprint / Face ID extra. `experimental-biometrics` is **stale**. Live Check for updates is not here.
 

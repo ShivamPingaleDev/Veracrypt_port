@@ -180,7 +180,8 @@ static int b64_val (char c)
 static std::vector<unsigned char> b64_decode (const std::string &s)
 {
 	std::vector<unsigned char> out;
-	int val = 0;
+	// Unsigned and masked: only the low bits matter, and a signed shift overflows (UBSan).
+	unsigned val = 0;
 	int bits = 0;
 	for (size_t i = 0; i < s.size (); ++i)
 	{
@@ -190,7 +191,7 @@ static std::vector<unsigned char> b64_decode (const std::string &s)
 		int d = b64_val (c);
 		if (d < 0)
 			continue;
-		val = (val << 6) | d;
+		val = ((val << 6) | (unsigned) d) & 0xffffu;
 		bits += 6;
 		if (bits >= 8)
 		{

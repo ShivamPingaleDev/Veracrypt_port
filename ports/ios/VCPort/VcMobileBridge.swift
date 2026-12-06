@@ -62,8 +62,17 @@ enum VcMobileBridge {
         }
     }
 
+    /// Safe while a copy runs on another queue: the copy stops at the next
+    /// cluster and returns -11, then the volume is flushed and freed. Calling
+    /// it again, or any call with the old handle afterwards, is harmless.
     static func close(_ handle: OpaquePointer) {
         vc_close(handle)
+    }
+
+    /// Panic: close every open volume at once. Returns how many were open.
+    @discardableResult
+    static func closeAll() -> Int32 {
+        vc_close_all()
     }
 
     static func flush(_ handle: OpaquePointer) {
@@ -115,10 +124,19 @@ enum VcMobileBridge {
         }
     }
 
+    /// New names written into a volume are stored precomposed (NFC), the form
+    /// Windows, Linux and Android use. iOS file URLs hand names back
+    /// decomposed (NFD: "U" + U+0308), which the volume would otherwise keep
+    /// byte for byte, so the same visible name could exist twice and search
+    /// on a desktop would miss it. Existing entries are looked up as listed.
+    static func volumeName(_ name: String) -> String {
+        name.precomposedStringWithCanonicalMapping
+    }
+
     static func importFile(_ handle: OpaquePointer, destDir: String, src: String, destName: String) -> Int32 {
         destDir.withCString { cDir in
             src.withCString { cSrc in
-                destName.withCString { cName in
+                volumeName(destName).withCString { cName in
                     vc_import_file(handle, cDir, cSrc, cName)
                 }
             }
@@ -133,7 +151,7 @@ enum VcMobileBridge {
 
     static func mkdir(_ handle: OpaquePointer, parent: String, name: String) -> Int32 {
         parent.withCString { cParent in
-            name.withCString { cName in
+            volumeName(name).withCString { cName in
                 vc_mkdir(handle, cParent, cName)
             }
         }
@@ -147,7 +165,7 @@ enum VcMobileBridge {
 
     static func renameFile(_ handle: OpaquePointer, path: String, newName: String) -> Int32 {
         path.withCString { cPath in
-            newName.withCString { cName in
+            volumeName(newName).withCString { cName in
                 vc_rename(handle, cPath, cName)
             }
         }

@@ -294,7 +294,9 @@ class ProgressiveWalkTests(unittest.TestCase):
         self.assertNotIn("ui-walk-ios:", wf)
         self.assertNotIn("VC_PORT_WALK=", wf)
         self.assertNotIn("run-ui-walk.sh", wf)
-        self.assertIn("test_agile", wf)
+        # 6c1d92a3 dropped the host-contracts job on purpose; the full host
+        # suite (test_agile included) runs locally next to the walk.
+        self.assertIn("The full host suite stays local", wf)
         self.assertIn("VC_PORT_WALK:-both", walk)
         self.assertIn("UiWalkSuite", walk)
         self.assertNotIn("needs: android", wf)

@@ -1,0 +1,1 @@
+VC Port 0.3.16 alpha: crash-safe saves, safe close during copies, fast panic wipe, FAT/exFAT integrity fixes (emoji names, big folders, nested folders), USB drive hardening, ARMv8 SHA-256 on phones. Crypto workers still start only when a volume opens. GitHub APKs stay debug-signed previews. Not unbreakable.

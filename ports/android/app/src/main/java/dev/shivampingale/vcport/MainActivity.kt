@@ -115,6 +115,16 @@ data class MountedVolume(
     val readOnly: Boolean = false
 )
 
+internal enum class SaveBack { SAVED, MISSING, CHANGED, FAILED }
+
+/** A closed volume whose changes are only in the app's encrypted cache copy. */
+data class UnsavedContainer(
+    val label: String,
+    val cachePath: String,
+    val uriKey: String,
+    val reason: String
+)
+
 /** Session slot list. This session only; not a system drive letter. */
 internal const val MOUNT_SLOTS = 8
 
@@ -136,9 +146,32 @@ class MainActivity : AppCompatActivity() {
     internal val usbPreviewLabelState = mutableStateOf("")
     internal val usbListedPreviewState = mutableStateOf("")
     internal val otgCandidatesState = mutableStateOf<List<OtgCandidate>>(emptyList())
-    private var pendingOtgScsi: OtgScsiDevice? = null
+    private var pendingOtgScsi: UsbMassStorage? = null
     private var pendingOtgFile: File? = null
     private var usbPermissionReceiver: BroadcastReceiver? = null
+    private var usbDetachReceiver: BroadcastReceiver? = null
+
+    /**
+     * What each cache copy looked like on its source when it was copied in
+     * (cache path -> fingerprint). A save refuses to overwrite a source that
+     * no longer matches. Memory only: nothing about the source is persisted.
+     */
+    private val containerFingerprints = java.util.concurrent.ConcurrentHashMap<String, SafeSave.Fingerprint>()
+
+    /** Why the last save of a cache path failed. */
+    private val lastSaveBack = java.util.concurrent.ConcurrentHashMap<String, SaveBack>()
+
+    /**
+     * Containers whose save to their source (a USB drive, SD card or cloud
+     * file) failed after the volume closed. The encrypted cache copy is kept
+     * so Save again or Save as copy can still deliver the changes. Panic and
+     * Discard wipe it. Memory only.
+     */
+    internal val unsavedContainersState = mutableStateOf<List<UnsavedContainer>>(emptyList())
+    private var saveAsCopyTarget: UnsavedContainer? = null
+    /** Mounted handles whose USB stick went away while other work was busy. */
+    private val pendingUsbLoss = mutableSetOf<Long>()
+    private var pendingUsbLossReason = ""
     internal val incomingState = mutableStateOf<File?>(null)
     internal val passwordState = mutableStateOf("")
     internal val pimState = mutableStateOf("0")
@@ -447,6 +480,20 @@ class MainActivity : AppCompatActivity() {
     @androidx.annotation.VisibleForTesting
     fun testingStatus(): String = statusState.value
 
+    /** The simulated stick from [testingInjectFakeUsb] is pulled out (USB_DEVICE_DETACHED path). */
+    @androidx.annotation.VisibleForTesting
+    fun testingUnplugFakeUsb() {
+        val done = CountDownLatch(1)
+        runOnUiThread {
+            try {
+                onUsbDeviceLost(FAKE_USB_DEVICE, "was unplugged")
+            } finally {
+                done.countDown()
+            }
+        }
+        done.await(5, TimeUnit.SECONDS)
+    }
+
     @androidx.annotation.VisibleForTesting
     fun testingTransferNamed(names: Set<String>, destLabel: String, move: Boolean): Boolean {
         val started = booleanArrayOf(false)
@@ -668,10 +715,13 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         Hardening.protectWindow(this)
         idleMinutesState.intValue = loadIdleMinutes()
+        PanicBus.register(panicTarget)
         handleIncoming(intent)
         screenOffReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == Intent.ACTION_SCREEN_OFF && NativeBridge.isOpen(handleState.value)) {
+                if (intent?.action == Intent.ACTION_SCREEN_OFF &&
+                    (NativeBridge.isOpen(handleState.value) || mountedVolumesState.value.isNotEmpty())
+                ) {
                     closeOpenVolumes("Screen locked. Volume closed.")
                 }
             }
@@ -689,9 +739,16 @@ class MainActivity : AppCompatActivity() {
                 statusState.value = "USB permission denied. That disk is not listed under USB devices."
                 return@registerPermissionReceiver
             }
-            val live = OtgUsb.massStorageDevices(this).firstOrNull { OtgUsb.sameDevice(it, device) } ?: device
+            val live = OtgUsb.massStorageDevices(this).firstOrNull { OtgUsb.sameDevice(it, device) }
+            if (live == null) {
+                statusState.value = "That USB disk was unplugged before permission arrived. Plug it in and Scan USB disks."
+                return@registerPermissionReceiver
+            }
             addPermittedUsbDevice(live)
             openUsbMassStorage(live)
+        }
+        usbDetachReceiver = OtgUsb.registerDetachReceiver(this) { device ->
+            onUsbDeviceLost(device.deviceName, "was unplugged")
         }
         setContent {
             var skin by remember { mutableStateOf(loadSkin()) }
@@ -911,6 +968,14 @@ class MainActivity : AppCompatActivity() {
                         }
                     }.start()
                 }
+                val unsavedContainers by unsavedContainersState
+                val unsavedCopySaver = rememberLauncherForActivityResult(
+                    ActivityResultContracts.CreateDocument("application/octet-stream")
+                ) { uri: Uri? ->
+                    val entry = saveAsCopyTarget
+                    saveAsCopyTarget = null
+                    if (uri != null && entry != null) saveUnsavedAsCopy(entry, uri)
+                }
                 val createSaver = rememberLauncherForActivityResult(
                     ActivityResultContracts.CreateDocument("application/octet-stream")
                 ) { uri: Uri? ->
@@ -1026,7 +1091,7 @@ class MainActivity : AppCompatActivity() {
                     entries = emptyList()
                     dirPath = ""
                     basketUris = emptyList()
-                    status = "Panic wipe complete. Cache, clipboard, and leftovers are gone."
+                    status = PANIC_DONE
                 }
 
                 Box(Modifier.fillMaxSize()) {
@@ -1070,15 +1135,18 @@ class MainActivity : AppCompatActivity() {
                                         colors = ButtonDefaults.textButtonColors(contentColor = colors.onPrimary)
                                     ) { Text("Dismount") }
                                 }
-                                IconButton(
+                                TextButton(
                                     onClick = { runPanic() },
-                                    modifier = Modifier.testTag("panic_wipe")
+                                    modifier = Modifier.testTag("panic_wipe"),
+                                    colors = ButtonDefaults.textButtonColors(contentColor = colors.onPrimary)
                                 ) {
                                     Icon(
                                         Icons.Filled.Warning,
-                                        contentDescription = "Panic wipe",
+                                        contentDescription = null,
                                         tint = colors.error
                                     )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Panic wipe", maxLines = 1)
                                 }
                             },
                             colors = TopAppBarDefaults.topAppBarColors(
@@ -1148,6 +1216,37 @@ class MainActivity : AppCompatActivity() {
                             resetPulse = sessionResetPulse,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                         )
+                        unsavedContainers.forEach { entry ->
+                            VcCard(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("unsaved_container")) {
+                                Text("${entry.label} is not saved", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "${entry.reason} Your changes are kept in this app's encrypted copy until you save or discard them.",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                FilledTonalButton(
+                                    onClick = { retryUnsaved(entry) },
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth().testTag("unsaved_retry")
+                                ) { Text("Save again") }
+                                OutlinedButton(
+                                    onClick = {
+                                        saveAsCopyTarget = entry
+                                        suppressLock = true
+                                        unsavedCopySaver.launch(entry.label)
+                                    },
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth().testTag("unsaved_copy")
+                                ) { Text("Save as copy") }
+                                TextButton(
+                                    onClick = {
+                                        forgetUnsaved(entry)
+                                        status = "Discarded the unsaved copy of ${entry.label}. The original was not touched."
+                                    },
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth().testTag("unsaved_discard")
+                                ) { Text("Discard changes") }
+                            }
+                        }
                         incoming?.let { file ->
                             VcCard(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                                 Text("Received ${file.name} from another app.", style = MaterialTheme.typography.titleMedium)
@@ -1283,6 +1382,7 @@ class MainActivity : AppCompatActivity() {
                                                     }
                                                 },
                                                 onPickPartition = { cand ->
+                                                    releaseUnopenedUsbSlot(path)
                                                     val scsi = pendingOtgScsi
                                                     val fake = pendingOtgFile
                                                     when {
@@ -1306,7 +1406,8 @@ class MainActivity : AppCompatActivity() {
                                                                     fake,
                                                                     cand.byteOffset,
                                                                     cand.byteLength,
-                                                                    cand.label
+                                                                    cand.label,
+                                                                    deviceName = FAKE_USB_DEVICE
                                                                 )
                                                                 path = otgPath
                                                                 containerUri = null
@@ -1805,6 +1906,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        PanicBus.unregister(panicTarget)
+        // The next activity instance cannot see these handles. Close them now so
+        // keys do not stay in RAM with no UI left to dismount them (Files-app
+        // sharing on, or a file picker open across a rotation). While busy, a
+        // worker thread may still hold a handle; the per-volume lock and
+        // vc_close_all (PR #88) make closing safe there too.
+        if (!busyState.value &&
+            (mountedVolumesState.value.isNotEmpty() || NativeBridge.isOpen(handleState.value))
+        ) {
+            transferQueue.requestCancel()
+            hideFromFilesApp()
+            closeAllForPanic()
+        }
         usbPermissionReceiver?.let {
             try {
                 unregisterReceiver(it)
@@ -1812,6 +1926,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
         usbPermissionReceiver = null
+        usbDetachReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (_: Exception) {
+            }
+        }
+        usbDetachReceiver = null
         screenOffReceiver?.let {
             try {
                 unregisterReceiver(it)
@@ -1829,6 +1950,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        recheckUsbSlots()
         window.decorView.post {
             if (!busyState.value) {
                 suppressLock = false
@@ -1886,18 +2008,26 @@ class MainActivity : AppCompatActivity() {
         return uri.scheme == "content"
     }
 
-    private fun releaseMountedResources(vol: MountedVolume) {
-        if (OtgBlockStore.isPath(vol.path)) OtgBlockStore.release(vol.path)
+    /** Returns false when a USB slot's final cache flush failed (stick gone or I/O error). */
+    private fun releaseMountedResources(vol: MountedVolume): Boolean {
+        val usbOk = if (OtgBlockStore.isPath(vol.path)) OtgBlockStore.release(vol.path) else true
         liveContainerPfds.remove(vol.handle)?.let {
             try {
                 it.close()
             } catch (_: Exception) {
             }
         }
+        return usbOk
     }
 
     private fun saveMountedContainer(vol: MountedVolume): MountSaveOutcome {
         if (NativeBridge.isOpen(vol.handle)) NativeBridge.closeVolume(vol.handle)
+        if (OtgBlockStore.isPath(vol.path)) {
+            // Raw USB: writes went straight to the stick. The release flushes its
+            // cache; a failure means the last writes may not be on it.
+            val flushed = releaseMountedResources(vol)
+            return MountSaveOutcome(saved = flushed || vol.readOnly, hadSource = !vol.readOnly, label = vol.label)
+        }
         if (!shouldWriteBack(vol)) {
             releaseMountedResources(vol)
             return MountSaveOutcome(saved = true, hadSource = false, label = vol.label)
@@ -1905,6 +2035,10 @@ class MainActivity : AppCompatActivity() {
         val ok = writeBackMountedCache(vol, flush = false)
         if (ok && nativePathIsInternal(vol.path)) {
             Hardening.wipeFile(File(vol.path))
+            containerFingerprints.remove(vol.path)
+            lastSaveBack.remove(vol.path)
+        } else if (!ok) {
+            keepUnsaved(vol)
         }
         releaseMountedResources(vol)
         return MountSaveOutcome(saved = ok, hadSource = true, label = vol.label)
@@ -1916,7 +2050,9 @@ class MainActivity : AppCompatActivity() {
         val file = File(vol.path)
         val uri = mountSourceUri(vol)
         if (!file.isFile || uri == null) return false
-        return copyFileToUri(file, uri)
+        val r = saveCacheToUri(file, uri, containerFingerprints[vol.path])
+        lastSaveBack[vol.path] = r
+        return r == SaveBack.SAVED
     }
 
     private fun autoSaveSaveWarning(handles: Set<Long>): String? {
@@ -2193,15 +2329,48 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    /**
+     * Fast order: stop copies, hide volumes from the Files app, close volumes
+     * (keys leave RAM), clear typed secrets, then unlink leftovers. Zero
+     * overwrite of leftovers runs on a background thread after this returns.
+     * No copy back to the picked file: unsaved changes are dropped on purpose.
+     */
     private fun panicWipe() {
         transferQueue.requestCancel()
-        clearTransferQueue()
-        closeMountedVolume()
-        OtgBlockStore.releaseAll()
+        hideFromFilesApp()
+        closeAllForPanic()
+        OtgBlockStore.releaseAll(flush = false)
+        forgetUsbDevices()
+        // Hardening.panic wipes the cache copies themselves.
+        unsavedContainersState.value = emptyList()
+        containerFingerprints.clear()
+        lastSaveBack.clear()
+        saveAsCopyTarget = null
         releasePendingPfd()
+        clearTransferQueue()
         wipeRamSecrets()
-        Hardening.panic(this)
         basketUrisState.value = emptyList()
+        Hardening.panic(this)
+    }
+
+    /** Unpublish Files-app roots before any handle closes, so the provider cannot reach a closed volume. */
+    private fun hideFromFilesApp() {
+        OtgMountShare.shareWithFiles = false
+        OtgMountShare.publish(emptyList())
+        OtgMountShare.notify(this)
+    }
+
+    /**
+     * The one place panic and onDestroy close every volume. Close waits for or
+     * cancels a running copy once the per-volume lock lands in native code.
+     */
+    private fun closeAllForPanic() {
+        closeMountedVolume()
+    }
+
+    private val panicTarget: () -> Unit = {
+        panicWipe()
+        statusState.value = PANIC_DONE
     }
 
     private fun publishTransferQueue() {
@@ -2234,6 +2403,7 @@ class MainActivity : AppCompatActivity() {
     internal fun endWork() {
         NativeBridge.resetProgress()
         busyState.value = false
+        if (pendingUsbLoss.isNotEmpty()) window.decorView.post { closeLostUsbVolumes() }
     }
 
     private fun uriLength(uri: Uri): Long {
@@ -3029,6 +3199,107 @@ class MainActivity : AppCompatActivity() {
         return ""
     }
 
+    /** A partition was picked but never opened: give its slot and USB connection back. */
+    private fun releaseUnopenedUsbSlot(path: String) {
+        if (!OtgBlockStore.isPath(path)) return
+        if (mountedVolumesState.value.any { it.path == path }) return
+        OtgBlockStore.release(path, flush = false)
+    }
+
+    /** Panic: no USB device names, partitions or open connections left in the UI or memory. */
+    private fun forgetUsbDevices() {
+        pendingOtgScsi?.close()
+        pendingOtgScsi = null
+        pendingOtgFile = null
+        pendingUsbLoss.clear()
+        otgCandidatesState.value = emptyList()
+        otgDevicesState.value = emptyList()
+        usbPromptDevicesState.value = emptyList()
+        usbPromptOpenState.value = false
+        usbPreviewLabelState.value = ""
+        usbListedPreviewState.value = ""
+        if (OtgBlockStore.isPath(pathState.value)) {
+            pathState.value = ""
+            containerLabelState.value = ""
+        }
+    }
+
+    /**
+     * Back from the background: a stick may have been pulled out, or its USB
+     * grant revoked, while no detach broadcast reached us. Close those slots.
+     */
+    private fun recheckUsbSlots() {
+        val names = mountedVolumesState.value
+            .filter { OtgBlockStore.isPath(it.path) }
+            .mapNotNull { OtgBlockStore.deviceName(it.path) }
+            // The emulator's simulated stick has no UsbDevice to re-check.
+            .filter { it.isNotEmpty() && it != FAKE_USB_DEVICE }
+            .toSet()
+        for (name in names) {
+            if (!OtgUsb.stillUsable(this, name)) onUsbDeviceLost(name, "is no longer available (unplugged or USB permission removed)")
+        }
+    }
+
+    /**
+     * A whole-disk USB stick went away. IO on its slots fails at once, then
+     * every volume mounted from it is closed and its slot released. When other
+     * work is running (a copy into that volume, say) the close waits for that
+     * work to end, which is quick because its USB IO now fails. Nothing is
+     * remounted when the stick comes back.
+     */
+    private fun onUsbDeviceLost(deviceName: String, why: String) {
+        pendingOtgScsi?.let {
+            if (it.deviceName == deviceName) {
+                it.markGone()
+                it.close()
+                pendingOtgScsi = null
+                otgCandidatesState.value = emptyList()
+            }
+        }
+        otgDevicesState.value = otgDevicesState.value.filter { it.deviceName != deviceName }
+        usbPromptDevicesState.value = usbPromptDevicesState.value.filter { it.deviceName != deviceName }
+        val paths = OtgBlockStore.markDeviceGone(deviceName)
+        if (paths.isEmpty()) return
+        val victims = mountedVolumesState.value.filter { it.path in paths }
+        val selectedOnly = paths.filter { p -> victims.none { it.path == p } }
+        if (pathState.value in selectedOnly) {
+            pathState.value = ""
+            containerLabelState.value = ""
+        }
+        Thread { selectedOnly.forEach { OtgBlockStore.release(it, flush = false) } }.start()
+        if (victims.isEmpty()) {
+            statusState.value = "USB disk $why. Pick it again after you plug it back in."
+            return
+        }
+        pendingUsbLoss += victims.map { it.handle }
+        pendingUsbLossReason = why
+        if (!busyState.value) closeLostUsbVolumes()
+        else statusState.value = "USB disk $why. Closing its volume when the current task stops…"
+    }
+
+    private fun closeLostUsbVolumes() {
+        if (pendingUsbLoss.isEmpty() || busyState.value) return
+        val handles = pendingUsbLoss.toSet()
+        pendingUsbLoss.clear()
+        val victims = mountedVolumesState.value.filter { it.handle in handles }
+        if (victims.isEmpty()) return
+        val why = pendingUsbLossReason
+        beginWork("Closing ${victims.first().label}…")
+        Thread {
+            for (v in victims) {
+                if (NativeBridge.isOpen(v.handle)) NativeBridge.closeVolume(v.handle)
+                OtgBlockStore.release(v.path, flush = false)
+            }
+            runOnUiThread {
+                endWork()
+                for (v in victims) {
+                    finishDismountAt(-1, v, MountSaveOutcome(saved = false, hadSource = true, label = v.label))
+                }
+                statusState.value = MountReport.usbLost(victims.map { it.label }, why)
+            }
+        }.start()
+    }
+
     private fun addPermittedUsbDevice(device: UsbDevice) {
         val current = otgDevicesState.value
         otgDevicesState.value = current.filter { !OtgUsb.sameDevice(it, device) } + device
@@ -3040,7 +3311,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 pendingOtgScsi?.close()
                 pendingOtgScsi = null
-                val scsi = OtgScsiDevice.open(OtgUsb.manager(this), device)
+                val scsi = OtgScsi.open(OtgUsb.manager(this), device)
                 val cands = OtgPartitions.probe(scsi)
                 runOnUiThread {
                     pendingOtgScsi = scsi
@@ -3059,9 +3330,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshDocumentRoots() {
+        val mounted = mountedVolumesState.value
+        OtgMountShare.retainTokens(mounted.map { it.handle })
         val roots = if (OtgMountShare.shareWithFiles) {
-            mountedVolumesState.value.map { vol ->
-                OtgMountShare.Root("v${vol.handle}", vol.handle, vol.label)
+            mounted.map { vol ->
+                OtgMountShare.Root(OtgMountShare.tokenFor(vol.handle), vol.handle, vol.label)
             }
         } else {
             emptyList()
@@ -3226,9 +3499,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleIncoming(intent: Intent?) {
         if (intent == null) return
-        if (intent.action == PanicIntents.ACTION || intent.getBooleanExtra(PanicIntents.EXTRA, false)) {
-            panicWipe()
-            statusState.value = "Panic wipe complete. Cache, clipboard, and leftovers are gone."
+        if (PanicIntents.isPanicRequest(intent)) {
+            // This activity is exported. Any app could send this, so it never
+            // triggers panic (issue #12). Panic comes only from the in-app
+            // button or the Quick Settings tile, which reaches us in-process
+            // through PanicBus. Drop the fields so a replay does nothing either.
+            setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
             return
         }
         val uris = mutableListOf<Uri>()
@@ -3475,6 +3751,7 @@ class MainActivity : AppCompatActivity() {
             -1 -> coded(rc, "Could not extract $name. Read failed.")
             -2 -> coded(rc, "Could not extract $name. Wrong password or header.")
             -3 -> coded(rc, "Could not extract $name. The file is not in this folder.")
+            -11 -> coded(rc, "Stopped extracting $name because the volume closed.")
             else -> "Could not extract $name (code $rc)."
         }
     }
@@ -3490,6 +3767,7 @@ class MainActivity : AppCompatActivity() {
             -3 -> coded(rc, "A file named $name already exists in this folder.")
             -1 -> coded(rc, "Could not copy $name into the volume.")
             -2 -> coded(rc, "Could not copy $name. Wrong password or header.")
+            -11 -> coded(rc, "Stopped copying $name because the volume closed. Nothing partial was left in it.")
             else -> "Could not copy $name (code $rc)."
         }
     }
@@ -4185,30 +4463,170 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun copyFileToUri(src: File, uri: Uri): Boolean {
-        if (!src.isFile) return false
-        val expected = src.length()
-        fun write(out: java.io.OutputStream): Boolean {
-            val copied = src.inputStream().use { input -> input.copyTo(out) }
-            out.flush()
-            if (expected <= 0L || copied != expected) return false
-            return true
+    /**
+     * Save [src] over the document at [uri] without ever truncating it first.
+     * See [SafeSave]: atomic rename for file paths, and an in-place sync that
+     * rewrites only changed chunks (headers last) for SAF documents. Only a
+     * provider that refuses "rw" or gives a non-seekable pipe (usually a cloud
+     * provider that stages the upload itself) falls back to a full stream write.
+     */
+    /** Remember a closed volume's unsaved cache copy for Save again / Save as copy. Any thread. */
+    private fun keepUnsaved(vol: MountedVolume) {
+        val reason = when (lastSaveBack[vol.path]) {
+            SaveBack.MISSING -> "The drive or file is not reachable (unplugged?)."
+            SaveBack.CHANGED -> "The file was changed elsewhere since you opened it, so it was not overwritten."
+            else -> "Writing to it failed."
         }
-        return try {
-            val pfd = contentResolver.openFileDescriptor(uri, "w") ?: return false
-            pfd.use {
-                val ok = FileOutputStream(it.fileDescriptor).use { out -> write(out) }
-                if (!ok) return false
-                it.fileDescriptor.sync()
-                true
+        val entry = UnsavedContainer(vol.label, vol.path, vol.uriKey, reason)
+        runOnUiThread {
+            unsavedContainersState.value =
+                unsavedContainersState.value.filter { it.cachePath != vol.path } + entry
+        }
+    }
+
+    private fun retryUnsaved(entry: UnsavedContainer) {
+        val uri = Uri.parse(entry.uriKey)
+        beginWork("Saving ${entry.label}…")
+        Thread {
+            val file = File(entry.cachePath)
+            val r = if (file.isFile) saveCacheToUri(file, uri, containerFingerprints[entry.cachePath]) else SaveBack.FAILED
+            runOnUiThread {
+                endWork()
+                if (r == SaveBack.SAVED) {
+                    forgetUnsaved(entry)
+                    statusState.value = "Saved ${entry.label}."
+                } else {
+                    lastSaveBack[entry.cachePath] = r
+                    val again = entry.copy(
+                        reason = when (r) {
+                            SaveBack.MISSING -> "Still not reachable. Plug the drive back in, then Save again."
+                            SaveBack.CHANGED -> "The file was changed elsewhere. Use Save as copy to keep your changes."
+                            else -> "Writing failed again."
+                        }
+                    )
+                    unsavedContainersState.value = unsavedContainersState.value.map {
+                        if (it.cachePath == entry.cachePath) again else it
+                    }
+                    statusState.value = "Not saved: ${entry.label}. ${again.reason}"
+                }
             }
-        } catch (_: Exception) {
-            try {
-                contentResolver.openOutputStream(uri)?.use { out -> write(out) } == true
+        }.start()
+    }
+
+    private fun saveUnsavedAsCopy(entry: UnsavedContainer, uri: Uri) {
+        beginWork("Saving a copy of ${entry.label}…")
+        Thread {
+            val file = File(entry.cachePath)
+            val ok = file.isFile && saveCacheToUri(file, uri, null) == SaveBack.SAVED
+            runOnUiThread {
+                endWork()
+                if (ok) {
+                    forgetUnsaved(entry)
+                    statusState.value = "Saved a copy of ${entry.label}. The original was not touched."
+                } else {
+                    statusState.value = "Could not save a copy of ${entry.label}."
+                }
+            }
+        }.start()
+    }
+
+    private fun forgetUnsaved(entry: UnsavedContainer) {
+        Hardening.wipeFile(File(entry.cachePath))
+        containerFingerprints.remove(entry.cachePath)
+        lastSaveBack.remove(entry.cachePath)
+        unsavedContainersState.value = unsavedContainersState.value.filter { it.cachePath != entry.cachePath }
+    }
+
+    private fun copyFileToUri(src: File, uri: Uri): Boolean = saveCacheToUri(src, uri, null) == SaveBack.SAVED
+
+    /**
+     * Save [src] over the document at [uri]. With [expected], the source must
+     * still match what was copied in (see [SafeSave.Fingerprint]); a drive
+     * that is gone is MISSING, a source changed elsewhere is CHANGED, and in
+     * both cases nothing is written.
+     */
+    private fun saveCacheToUri(src: File, uri: Uri, expected: SafeSave.Fingerprint?): SaveBack {
+        if (!src.isFile || src.length() <= 0L) return SaveBack.FAILED
+        if (uri.scheme == "content" && expected != null) {
+            val reachable = try {
+                contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
             } catch (_: Exception) {
                 false
             }
+            if (!reachable) return SaveBack.MISSING
         }
+        return saveCacheToUriInner(src, uri, expected)
+    }
+
+    private fun saveCacheToUriInner(src: File, uri: Uri, expected: SafeSave.Fingerprint?): SaveBack {
+        if (uri.scheme == "file") {
+            val target = uri.path?.let { File(it) } ?: return SaveBack.FAILED
+            if (SafeSave.replaceFileAtomically(src, target)) return SaveBack.SAVED
+            // No room or no permission for a sibling: fall back to the
+            // non-truncating chunk sync. The target is still untouched here.
+            return try {
+                SafeSave.syncFileInPlace(src, target)
+                SaveBack.SAVED
+            } catch (_: Exception) {
+                SaveBack.FAILED
+            }
+        }
+        val inPlace = try {
+            contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
+                java.io.RandomAccessFile(src, "r").use { s ->
+                    java.io.FileInputStream(pfd.fileDescriptor).use { dIn ->
+                        FileOutputStream(pfd.fileDescriptor).use { dOut ->
+                            val res = SafeSave.syncInPlace(s.channel, dIn.channel, dOut.channel, {
+                                pfd.fileDescriptor.sync()
+                            }, expected)
+                            // Next save of this cache is checked against what was just written.
+                            if (expected != null) res.fingerprint?.let { containerFingerprints[src.absolutePath] = it }
+                        }
+                    }
+                }
+                SaveBack.SAVED
+            }
+        } catch (_: SafeSave.SourceChangedException) {
+            SaveBack.CHANGED
+        } catch (_: java.io.FileNotFoundException) {
+            // Provider refused mode "rw" before anything was written.
+            null
+        } catch (e: java.io.IOException) {
+            // ESPIPE (pipe-backed provider) fails on the first read, before any write.
+            if (e.message?.contains("ESPIPE") == true || e.message?.contains("seek", true) == true) null
+            else SaveBack.FAILED
+        } catch (_: UnsupportedOperationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: Exception) {
+            SaveBack.FAILED
+        }
+        if (inPlace != null) return inPlace
+        return if (streamCopyToUri(src, uri)) SaveBack.SAVED else SaveBack.FAILED
+    }
+
+    /** Last resort for providers without seekable "rw": full write with truncate. */
+    private fun streamCopyToUri(src: File, uri: Uri): Boolean {
+        val expected = src.length()
+        for (mode in listOf("wt", "w")) {
+            try {
+                val ok = contentResolver.openOutputStream(uri, mode)?.use { out ->
+                    val copied = src.inputStream().use { it.copyTo(out) }
+                    out.flush()
+                    if (out is FileOutputStream) out.fd.sync()
+                    copied == expected
+                } ?: continue
+                return ok
+            } catch (_: IllegalArgumentException) {
+                continue
+            } catch (_: java.io.FileNotFoundException) {
+                continue
+            } catch (_: Exception) {
+                return false
+            }
+        }
+        return false
     }
 
     private fun copyToCache(uri: Uri): String {
@@ -4242,6 +4660,16 @@ class MainActivity : AppCompatActivity() {
             outFile.delete()
             lastContainerCopyError = SizeUnits.APP_STORAGE_UNREADABLE
             return ""
+        }
+        if (uri.scheme == "content") {
+            // Snapshot of the source as copied, so a later save can tell if the
+            // file on the drive was changed or replaced meanwhile.
+            try {
+                containerFingerprints[outFile.absolutePath] = SafeSave.fingerprint(outFile) { pct ->
+                    NativeBridge.setProgress(pct, "Checking container")
+                }
+            } catch (_: Exception) {
+            }
         }
         return outFile.absolutePath
     }

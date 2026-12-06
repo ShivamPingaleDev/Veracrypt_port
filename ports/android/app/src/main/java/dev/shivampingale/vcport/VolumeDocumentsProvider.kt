@@ -7,6 +7,8 @@ import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.DocumentsProvider
 import java.io.File
+import java.io.FileNotFoundException
+import java.security.SecureRandom
 
 /**
  * Experimental DocumentsProvider so Files / Gallery can browse an unlocked
@@ -41,7 +43,7 @@ class VolumeDocumentsProvider : DocumentsProvider() {
             for (col in cols) {
                 when (col) {
                     DocumentsContract.Root.COLUMN_ROOT_ID -> row.add(root.id)
-                    DocumentsContract.Root.COLUMN_DOCUMENT_ID -> row.add(docId(root.handle, ""))
+                    DocumentsContract.Root.COLUMN_DOCUMENT_ID -> row.add(docId(root.id, ""))
                     DocumentsContract.Root.COLUMN_TITLE -> row.add("VC Port · ${root.label}")
                     DocumentsContract.Root.COLUMN_ICON -> row.add(R.mipmap.ic_launcher)
                     DocumentsContract.Root.COLUMN_FLAGS -> row.add(
@@ -60,7 +62,7 @@ class VolumeDocumentsProvider : DocumentsProvider() {
         val cols = docCols(projection)
         val cursor = android.database.MatrixCursor(cols)
         if (!OtgMountShare.shareWithFiles) return cursor
-        val (handle, path) = parse(documentId)
+        val (_, handle, path) = parse(documentId)
         if (path.isEmpty()) {
             addDoc(cursor, cols, documentId, "/", true, 0L)
             return cursor
@@ -81,11 +83,12 @@ class VolumeDocumentsProvider : DocumentsProvider() {
         val cols = docCols(projection)
         val cursor = android.database.MatrixCursor(cols)
         if (!OtgMountShare.shareWithFiles) return cursor
-        val (handle, path) = parse(parentDocumentId)
+        val (rootId, handle, path) = parse(parentDocumentId)
         val listed = NativeBridge.listDir(handle, path.ifEmpty { "/" })
         for (line in listed) {
             val e = parseLine(line) ?: continue
-            addDoc(cursor, cols, docId(handle, join(path, e.first)), e.first, e.second, e.third)
+            if (e.first == "." || e.first == "..") continue
+            addDoc(cursor, cols, docId(rootId, join(path, e.first)), e.first, e.second, e.third)
         }
         return cursor
     }
@@ -96,7 +99,7 @@ class VolumeDocumentsProvider : DocumentsProvider() {
         signal: CancellationSignal?
     ): ParcelFileDescriptor {
         if (!OtgMountShare.shareWithFiles) throw IllegalStateException("sharing off")
-        val (handle, path) = parse(documentId)
+        val (_, handle, path) = parse(documentId)
         if (path.isEmpty()) throw IllegalArgumentException("folder")
         val ctx = context ?: throw IllegalStateException("provider")
         val dest = File(ctx.cacheDir, "share").apply { mkdirs() }
@@ -107,7 +110,11 @@ class VolumeDocumentsProvider : DocumentsProvider() {
     }
 
     override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
-        return documentId.startsWith(parentDocumentId)
+        val parent = splitId(parentDocumentId) ?: return false
+        val child = splitId(documentId) ?: return false
+        if (parent.first != child.first) return false
+        if (parent.second.isEmpty()) return true
+        return child.second == parent.second || child.second.startsWith(parent.second + "/")
     }
 
     private fun docCols(projection: Array<out String>?) = projection ?: arrayOf(
@@ -143,14 +150,29 @@ class VolumeDocumentsProvider : DocumentsProvider() {
         }
     }
 
-    private fun parse(documentId: String): Pair<Long, String> {
-        val parts = documentId.split(":", limit = 2)
-        val handle = parts[0].toLongOrNull() ?: 0L
-        val path = parts.getOrNull(1) ?: ""
-        return handle to path
+    /**
+     * Document IDs are "<root token>:<path>". The token is random per mount
+     * and maps to the native handle only inside this process, so IDs never
+     * carry a native pointer, and an ID for a closed or made-up volume is
+     * refused instead of reaching native code.
+     */
+    private fun parse(documentId: String): Triple<String, Long, String> {
+        val (rootId, path) = splitId(documentId)
+            ?: throw FileNotFoundException("bad document id")
+        val handle = OtgMountShare.handleFor(rootId)
+            ?: throw FileNotFoundException("volume not shared")
+        return Triple(rootId, handle, path)
     }
 
-    private fun docId(handle: Long, path: String) = if (path.isEmpty()) "$handle:" else "$handle:$path"
+    private fun splitId(documentId: String): Pair<String, String>? {
+        val colon = documentId.indexOf(':')
+        if (colon <= 0) return null
+        val path = documentId.substring(colon + 1)
+        if (path.isNotEmpty() && path.split('/').any { it.isEmpty() || it == "." || it == ".." }) return null
+        return documentId.substring(0, colon) to path
+    }
+
+    private fun docId(rootId: String, path: String) = "$rootId:$path"
 
     private fun join(dir: String, name: String) = if (dir.isEmpty()) name else "$dir/$name"
 
@@ -168,6 +190,7 @@ class VolumeDocumentsProvider : DocumentsProvider() {
 }
 
 object OtgMountShare {
+    /** [id] is an opaque random token, never derived from [handle]. */
     data class Root(val id: String, val handle: Long, val label: String)
 
     @Volatile
@@ -183,6 +206,27 @@ object OtgMountShare {
 
     @Synchronized
     fun roots(): List<Root> = live.toList()
+
+    @Synchronized
+    fun handleFor(rootId: String): Long? = live.firstOrNull { it.id == rootId }?.handle
+
+    private val random = SecureRandom()
+
+    /** Tokens stay the same while a volume stays mounted, so Files keeps its place. */
+    private val tokens = HashMap<Long, String>()
+
+    @Synchronized
+    fun tokenFor(handle: Long): String = tokens.getOrPut(handle) {
+        val b = ByteArray(16)
+        random.nextBytes(b)
+        "r" + b.joinToString("") { "%02x".format(it) }
+    }
+
+    /** Forget tokens of volumes no longer mounted, so a reused handle gets a new one. */
+    @Synchronized
+    fun retainTokens(handles: Collection<Long>) {
+        tokens.keys.retainAll(handles.toSet())
+    }
 
     fun notify(context: android.content.Context) {
         val uri = DocumentsContract.buildRootsUri("${context.packageName}.documents")

@@ -102,6 +102,9 @@ class AppInterfaceSessionTest {
             .performTextReplacement("basket.jpg")
         rule.waitForIdle()
 
+        // The basket summary runs as background work and disables Generate
+        // while busy; a click then does nothing.
+        rule.waitUntil(60_000) { !rule.activity.busyState.value }
         rule.onAllNodesWithText("Generate strong password").onFirst().performScrollTo().performClick()
         rule.waitForIdle()
         val basketPassword = passwordAfterCopyOnce(hidden = false)
@@ -674,13 +677,23 @@ class AppInterfaceSessionTest {
     }
 
     private fun passwordAfterCopyOnce(hidden: Boolean): String {
-        rule.waitUntil(12_000) {
-            val pw = if (hidden) {
-                rule.activity.testingCreateHiddenPassword()
-            } else {
-                rule.activity.testingCreatePassword()
+        try {
+            rule.waitUntil(12_000) {
+                val pw = if (hidden) {
+                    rule.activity.testingCreateHiddenPassword()
+                } else {
+                    rule.activity.testingCreatePassword()
+                }
+                pw.length == 64
             }
-            pw.length == 64
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            val len = if (hidden) rule.activity.testingCreateHiddenPassword().length
+            else rule.activity.testingCreatePassword().length
+            throw AssertionError(
+                "Generated password never reached 64 chars (len=$len busy=${rule.activity.busyState.value}). " +
+                    "Status: '${rule.activity.testingStatus()}'",
+                e
+            )
         }
         val tag = if (hidden) "copy_nested_once" else "copy_once"
         // Generate copy says "Copy once"; wait for the Copied-once status, not that substring.

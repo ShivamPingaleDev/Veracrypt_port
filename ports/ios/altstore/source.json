@@ -21,6 +21,15 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "0.3.16",
+          "buildVersion": "22",
+          "date": "2026-12-06T00:00:00-00:00",
+          "localizedDescription": "Alpha. Files and USB-drive containers save back to the picked file, faster panic wipe, FAT/exFAT integrity fixes, ARMv8 SHA-256. Unsigned IPA — sign it yourself.",
+          "downloadURL": "",
+          "size": 0,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.3.15",
           "buildVersion": "21",
           "date": "2026-10-16T00:00:00-00:00",

@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+#include "jni_utf.h"
+
 #define JNIEXPORT
 #define JNICALL
 #define JNI_FALSE 0
@@ -25,6 +27,7 @@
 
 typedef uint8_t jboolean;
 typedef int8_t jbyte;
+typedef uint16_t jchar;
 typedef int32_t jint;
 typedef int64_t jlong;
 typedef jint jsize;
@@ -53,9 +56,35 @@ typedef struct _jmethodID *jmethodID;
 
 struct JNIEnv
 {
+	/* Mock strings hold UTF-8; length and region are in UTF-16 units like
+	 * a real JVM. */
 	jsize GetStringLength(jstring s)
 	{
-		return s ? (jsize) s->utf.size() : 0;
+		if (!s)
+			return 0;
+		std::vector<uint16_t> u;
+		vcjni::utf8_to_utf16(s->utf.c_str(), u);
+		return (jsize) u.size();
+	}
+
+	void GetStringRegion(jstring s, jsize start, jsize len, jchar *buf)
+	{
+		if (!s || !buf || start < 0 || len < 0)
+			return;
+		std::vector<uint16_t> u;
+		vcjni::utf8_to_utf16(s->utf.c_str(), u);
+		for (jsize i = 0; i < len && (size_t) (start + i) < u.size(); ++i)
+			buf[i] = u[(size_t) (start + i)];
+	}
+
+	jstring NewString(const jchar *units, jsize len)
+	{
+		MockJniRef *o = new MockJniRef();
+		o->kind = MockJniRef::STR;
+		std::vector<uint16_t> u(units, units + (len > 0 ? len : 0));
+		if (!vcjni::utf16_to_utf8(u.data(), u.size(), o->utf))
+			o->utf.clear();
+		return o;
 	}
 
 	const char *GetStringUTFChars(jstring s, jboolean *isCopy)
@@ -171,6 +200,10 @@ struct JavaVM
 		if (env)
 			*env = nullptr;
 		return -1;
+	}
+	jint DetachCurrentThread()
+	{
+		return 0;
 	}
 };
 
