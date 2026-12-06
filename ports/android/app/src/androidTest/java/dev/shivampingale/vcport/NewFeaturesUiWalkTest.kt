@@ -102,7 +102,7 @@ class NewFeaturesUiWalkTest {
     private fun shareWithFiles() {
         rule.onNodeWithTag("tab_mounted").performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("Show this unlocked volume in the Files app").performScrollTo().performClick()
+        rule.onNodeWithText("Show this unlocked volume in the Files app").performClick()
         rule.waitUntil(8_000) { rule.activity.testingFilesAppRootIds().isNotEmpty() }
     }
 
@@ -181,9 +181,18 @@ class NewFeaturesUiWalkTest {
         rule.onNodeWithTag("tab_mounted").performClick()
         rule.waitForIdle()
         rule.activity.testingImportFiles(listOf(longFile, emojiFile))
-        rule.waitUntil(60_000) {
-            val n = rule.activity.testingEntryNames()
-            longName in n && emojiName in n
+        try {
+            rule.waitUntil(60_000) {
+                val n = rule.activity.testingEntryNames()
+                longName in n && emojiName in n
+            }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError(
+                "Imported names not listed. entries=${rule.activity.testingEntryNames()} " +
+                    "native=${NativeBridge.listRoot(rule.activity.handleState.value).map { it.substringBefore('\t') }} " +
+                    "status='${rule.activity.testingStatus()}'",
+                e
+            )
         }
         waitIdle()
         val outLong = File(dir, "out-long.txt")
@@ -221,7 +230,7 @@ class NewFeaturesUiWalkTest {
         val viaFiles = ctx.contentResolver.openInputStream(emojiUri)!!.use { it.readBytes() }
         assertEquals("Files app open returns the same bytes", sha(emojiBytes), sha(viaFiles))
         // Turn sharing back off: the provider must stop answering.
-        rule.onNodeWithText("Show this unlocked volume in the Files app").performScrollTo().performClick()
+        rule.onNodeWithText("Show this unlocked volume in the Files app").performClick()
         rule.waitUntil(8_000) { rule.activity.testingFilesAppRootIds().isEmpty() }
         ctx.contentResolver.query(DocumentsContract.buildRootsUri(authority), null, null, null, null)!!.use { c ->
             assertEquals("no roots once sharing is off", 0, c.count)

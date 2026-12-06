@@ -36,9 +36,39 @@ class PanicIntentIgnoredTest {
         )
     }
 
+    /**
+     * MainActivity swaps an incoming PANIC intent for a plain MAIN one, so
+     * ActivityScenario cannot launch with it directly (it waits for an activity
+     * whose intent matches and times out). Launch normally, then deliver the
+     * PANIC action the way another app would: startActivity, which reaches the
+     * singleTask activity through onNewIntent.
+     */
     @Test
     fun panicActionIsIgnored() {
-        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
-        launch(Intent(ctx, MainActivity::class.java).setAction(PanicIntents.ACTION))
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val ctx = inst.targetContext
+        ActivityScenario.launch<MainActivity>(
+            Intent(ctx, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
+        ).use { scenario ->
+            ctx.startActivity(
+                Intent(ctx, MainActivity::class.java)
+                    .setAction(PanicIntents.ACTION)
+                    .putExtra(PanicIntents.EXTRA, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            inst.waitForIdleSync()
+            Thread.sleep(1500)
+            inst.waitForIdleSync()
+            scenario.onActivity { activity ->
+                assertFalse(
+                    "an outside PANIC action must not run panic: ${activity.statusState.value}",
+                    activity.statusState.value.startsWith("Panic")
+                )
+                assertFalse(
+                    "the PANIC action is dropped from the activity intent",
+                    PanicIntents.isPanicRequest(activity.intent)
+                )
+            }
+        }
     }
 }

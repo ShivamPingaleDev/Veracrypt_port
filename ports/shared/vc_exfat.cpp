@@ -19,6 +19,7 @@
 #include <unistd.h>
 #include <vector>
 #include "vc_secure_vec.h"
+#include "vc_utf16.h"
 
 namespace
 {
@@ -419,63 +420,16 @@ int load_geom (VcVolume *v, Exfat *g)
 
 size_t utf8_to_utf16 (const char *src, uint16_t *out, size_t max)
 {
-	size_t n = 0;
-	const uint8_t *p = (const uint8_t *) src;
-	while (*p && n + 1 < max)
-	{
-		uint32_t c = *p++;
-		if (c < 0x80)
-			out[n++] = (uint16_t) c;
-		else if ((c & 0xE0) == 0xC0 && *p)
-		{
-			c = ((c & 0x1F) << 6) | (*p++ & 0x3F);
-			out[n++] = (uint16_t) c;
-		}
-		else if ((c & 0xF0) == 0xE0 && p[0] && p[1])
-		{
-			c = ((c & 0x0F) << 12) | ((p[0] & 0x3F) << 6) | (p[1] & 0x3F);
-			p += 2;
-			out[n++] = (uint16_t) c;
-		}
-		else
-			out[n++] = '?';
-	}
+	if (!max)
+		return 0;
+	size_t n = vc_utf8_to_utf16_units (src, out, max - 1);
 	out[n] = 0;
 	return n;
 }
 
 size_t utf16_to_utf8 (const uint16_t *src, int count, char *out, size_t out_size)
 {
-	size_t o = 0;
-	if (!out_size)
-		return 0;
-	for (int i = 0; i < count && src[i]; ++i)
-	{
-		uint32_t c = src[i];
-		if (c < 0x80)
-		{
-			if (o + 1 >= out_size)
-				break;
-			out[o++] = (char) c;
-		}
-		else if (c < 0x800)
-		{
-			if (o + 2 >= out_size)
-				break;
-			out[o++] = (char) (0xC0 | (c >> 6));
-			out[o++] = (char) (0x80 | (c & 0x3F));
-		}
-		else
-		{
-			if (o + 3 >= out_size)
-				break;
-			out[o++] = (char) (0xE0 | (c >> 12));
-			out[o++] = (char) (0x80 | ((c >> 6) & 0x3F));
-			out[o++] = (char) (0x80 | (c & 0x3F));
-		}
-	}
-	out[o] = 0;
-	return o;
+	return vc_utf16_to_utf8_buf (src, count, 0, out, out_size);
 }
 
 uint16_t name_hash (const uint16_t *name, size_t len)

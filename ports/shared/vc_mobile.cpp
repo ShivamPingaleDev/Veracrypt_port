@@ -14,6 +14,7 @@
 
 #include "vc_mobile.h"
 #include "vc_exfat.h"
+#include "vc_utf16.h"
 
 /* Before VeraCrypt headers: SharedPtr.h #defines shared_ptr. */
 #include <condition_variable>
@@ -734,36 +735,7 @@ static int fat_load_root (VcVolume *volume, const FatGeom *g, vc_bytes &dir)
 
 static size_t utf16le_to_utf8 (const uint16_t *src, int count, char *out, size_t out_size)
 {
-	size_t o = 0;
-	if (!out_size)
-		return 0;
-	for (int i = 0; i < count && src[i] && src[i] != 0xFFFFu; ++i)
-	{
-		uint32_t c = src[i];
-		if (c < 0x80)
-		{
-			if (o + 1 >= out_size)
-				break;
-			out[o++] = (char) c;
-		}
-		else if (c < 0x800)
-		{
-			if (o + 2 >= out_size)
-				break;
-			out[o++] = (char) (0xC0 | (c >> 6));
-			out[o++] = (char) (0x80 | (c & 0x3F));
-		}
-		else
-		{
-			if (o + 3 >= out_size)
-				break;
-			out[o++] = (char) (0xE0 | (c >> 12));
-			out[o++] = (char) (0x80 | ((c >> 6) & 0x3F));
-			out[o++] = (char) (0x80 | (c & 0x3F));
-		}
-	}
-	out[o] = 0;
-	return o;
+	return vc_utf16_to_utf8_buf (src, count, 0xFFFFu, out, out_size);
 }
 
 static void lfn_piece (const uint8_t *e, uint16_t *out13)
@@ -1290,29 +1262,7 @@ static int fat_grow_dir (VcVolume *volume, const FatGeom *g, uint32_t start, vc_
 
 static int fat_utf8_to_utf16 (const char *s, uint16_t *out, int max)
 {
-	int n = 0;
-	const unsigned char *p = (const unsigned char *) s;
-	while (*p && n < max)
-	{
-		if (*p < 0x80)
-			out[n++] = *p++;
-		else if ((*p & 0xE0) == 0xC0 && p[1])
-		{
-			out[n++] = (uint16_t) (((p[0] & 0x1F) << 6) | (p[1] & 0x3F));
-			p += 2;
-		}
-		else if ((*p & 0xF0) == 0xE0 && p[1] && p[2])
-		{
-			out[n++] = (uint16_t) (((p[0] & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F));
-			p += 3;
-		}
-		else
-		{
-			out[n++] = '?';
-			++p;
-		}
-	}
-	return n;
+	return max > 0 ? (int) vc_utf8_to_utf16_units (s, out, (size_t) max) : 0;
 }
 
 static uint8_t fat_lfn_checksum (const uint8_t *short11)

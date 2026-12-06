@@ -319,6 +319,48 @@ static void test_nested_header_restore (void)
 	unlink (vol.c_str ());
 }
 
+/* Emoji and other non-BMP names need UTF-16 surrogate pairs on FAT and
+ * exFAT. They used to come back as "????", so the file could not be found
+ * again by the name it was copied in with. */
+static void test_non_bmp_names (const char *fs)
+{
+	printf ("\n%s emoji (non-BMP) names\n", fs);
+	std::string vol = temp_path ("emoji");
+	expect (create (vol, fs, 16ull << 20, 0) == VC_OK, "create volume");
+	VcVolume *v = open_vol (vol);
+	expect (v != nullptr, "open volume");
+	if (!v)
+		return;
+	const char *photo = "\xF0\x9F\x93\xB7 holiday \xF0\x9F\x8C\xB4 \xC3\x9Cn\xC3\xAF.jpg";
+	const char *dir = "\xF0\x9F\x97\x82 Docs";
+	const char *renamed = "renamed \xF0\x9F\xA6\x8A.txt";
+	std::string a = make_src ("emoji-payload\n");
+	expect (vc_import_file (v, "/", a.c_str (), photo) == VC_OK, "import emoji name");
+	expect (vc_mkdir (v, "/", dir) == VC_OK, "mkdir emoji folder");
+	std::string inner = std::string ("/") + dir;
+	expect (vc_import_file (v, inner.c_str (), a.c_str (), "note.txt") == VC_OK, "import into emoji folder");
+	std::string notePath = inner + "/note.txt";
+	expect (vc_rename (v, notePath.c_str (), renamed) == VC_OK, "rename to emoji name in emoji folder");
+	vc_close (v);
+
+	v = open_vol (vol);
+	expect (v != nullptr, "reopen volume");
+	if (!v)
+		return;
+	auto l = list (v, "/");
+	expect (has (l, photo), "emoji file listed with the exact name");
+	expect (has (l, dir), "emoji folder listed with the exact name");
+	expect (read_file (v, photo) == "emoji-payload\n", "emoji file found by its name");
+	expect (has (list (v, inner.c_str ()), renamed), "renamed emoji file listed in its folder");
+	expect (vc_import_file (v, "/", a.c_str (), photo) == VC_ERR_FORMAT, "duplicate emoji name refused");
+	std::string photoPath = std::string ("/") + photo;
+	expect (vc_delete_file (v, photoPath.c_str ()) == VC_OK, "delete by emoji name");
+	expect (!has (list (v, "/"), photo), "emoji file gone after delete");
+	vc_close (v);
+	unlink (a.c_str ());
+	unlink (vol.c_str ());
+}
+
 int main ()
 {
 	printf ("VC Port filesystem and header integrity\n");
@@ -327,6 +369,8 @@ int main ()
 	test_exfat_root_growth ();
 	test_exfat_nested ();
 	test_nested_header_restore ();
+	test_non_bmp_names ("FAT");
+	test_non_bmp_names ("exFAT");
 	printf ("\n%d passed, %d failed\n", gPass, gFail);
 	return gFail ? 1 : 0;
 }
