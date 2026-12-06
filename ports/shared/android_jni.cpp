@@ -18,26 +18,61 @@
 #ifdef __linux__
 #include <sys/prctl.h>
 #endif
+#include "jni_utf.h"
 #include "vc_mobile.h"
 #include "vc_otg_dev.h"
 
 enum { JNI_UTF_MAX = 4096 };
 
-static int jni_copy_utf(JNIEnv *env, jstring s, std::string &out)
+/* Copies a Java string as standard UTF-8 (see jni_utf.h). When legacy is
+ * given and the string has characters outside the BMP, legacy gets the
+ * modified-UTF-8 bytes earlier builds used, so callers can retry a password
+ * that was set before this fix. Otherwise legacy is left empty. */
+static int jni_copy_utf(JNIEnv *env, jstring s, std::string &out, std::string *legacy = nullptr)
 {
 	out.clear();
+	if (legacy)
+		legacy->clear();
 	if (!s)
 		return VC_OK;
-	if (env->GetStringLength(s) > JNI_UTF_MAX)
+	jsize len = env->GetStringLength(s);
+	if (len < 0 || len > JNI_UTF_MAX)
 		return VC_ERR_ARGUMENT;
-	const char *p = env->GetStringUTFChars(s, nullptr);
-	if (!p)
-		return VC_ERR_MEMORY;
-	out.assign(p);
-	env->ReleaseStringUTFChars(s, p);
-	if (out.size() > (size_t) JNI_UTF_MAX)
+	std::vector<jchar> units((size_t) len + 1);
+	if (len > 0)
+		env->GetStringRegion(s, 0, len, units.data());
+	if (env->ExceptionCheck())
+	{
+		env->ExceptionClear();
+		vc_secure_wipe(units.data(), units.size() * sizeof(jchar));
 		return VC_ERR_ARGUMENT;
+	}
+	const uint16_t *u = reinterpret_cast<const uint16_t *>(units.data());
+	bool ok = vcjni::utf16_to_utf8(u, (size_t) len, out);
+	if (ok && legacy && vcjni::utf16_has_supplementary(u, (size_t) len))
+		vcjni::utf16_to_legacy_mutf8(u, (size_t) len, *legacy);
+	vc_secure_wipe(units.data(), units.size() * sizeof(jchar));
+	if (!ok || out.size() > (size_t) JNI_UTF_MAX)
+	{
+		if (!out.empty())
+			vc_secure_wipe(&out[0], out.size());
+		out.clear();
+		return VC_ERR_ARGUMENT;
+	}
 	return VC_OK;
+}
+
+/* NewStringUTF wants modified UTF-8; names from a volume are standard UTF-8
+ * and a 4-byte sequence there makes CheckJNI abort. */
+static jstring jni_new_string(JNIEnv *env, const char *utf8)
+{
+	std::vector<uint16_t> units;
+	vcjni::utf8_to_utf16(utf8, units);
+	jstring result = env->NewString(reinterpret_cast<const jchar *>(units.data()), (jsize) units.size());
+	/* Also used for generated passwords. */
+	if (!units.empty())
+		vc_secure_wipe(units.data(), units.size() * sizeof(uint16_t));
+	return result;
 }
 
 static int jni_copy_string_array(JNIEnv *env, jobjectArray arr, std::vector<std::string> &owned, std::vector<const char *> &ptrs)
@@ -188,10 +223,10 @@ Java_dev_shivampingale_vcport_NativeBridge_openVolume(
 	if (!path)
 		return (jlong) VC_ERR_ARGUMENT;
 
-	std::string cPath, cPassword, cHidden;
+	std::string cPath, cPassword, cHidden, cLegacy, cHiddenLegacy;
 	if (jni_copy_utf(env, path, cPath) != VC_OK ||
-		jni_copy_utf(env, password, cPassword) != VC_OK ||
-		jni_copy_utf(env, hiddenPassword, cHidden) != VC_OK)
+		jni_copy_utf(env, password, cPassword, &cLegacy) != VC_OK ||
+		jni_copy_utf(env, hiddenPassword, cHidden, &cHiddenLegacy) != VC_OK)
 		return (jlong) VC_ERR_ARGUMENT;
 	VcOpenOptions options = {};
 	options.path = cPath.c_str();
@@ -217,8 +252,26 @@ Java_dev_shivampingale_vcport_NativeBridge_openVolume(
 
 	int error = 0;
 	VcVolume *volume = vc_open(&options, &error);
+	if (!volume && error == VC_ERR_PASSWORD && (!cLegacy.empty() || !cHiddenLegacy.empty()))
+	{
+		/* Emoji password set by a build before the UTF-8 fix. */
+		if (!cLegacy.empty())
+		{
+			options.password = cLegacy.c_str();
+			options.password_len = cLegacy.size();
+		}
+		if (!cHiddenLegacy.empty())
+		{
+			options.hidden_password = cHiddenLegacy.c_str();
+			options.hidden_password_len = cHiddenLegacy.size();
+		}
+		error = 0;
+		volume = vc_open(&options, &error);
+	}
 	jni_wipe_string(cPassword);
 	jni_wipe_string(cHidden);
+	jni_wipe_string(cLegacy);
+	jni_wipe_string(cHiddenLegacy);
 	if (!volume)
 		return (jlong) error;
 	return (jlong) volume;
@@ -259,7 +312,7 @@ Java_dev_shivampingale_vcport_NativeBridge_listDir(JNIEnv *env, jobject, jlong h
 		char line[64];
 		snprintf(line, sizeof(line), "!error!\t0\t%d", VC_ERR_ARGUMENT);
 		jobjectArray result = env->NewObjectArray(1, stringClass, nullptr);
-		env->SetObjectArrayElement(result, 0, env->NewStringUTF(line));
+		env->SetObjectArrayElement(result, 0, jni_new_string(env, line));
 		return result;
 	}
 	if (cPath.empty())
@@ -272,7 +325,7 @@ Java_dev_shivampingale_vcport_NativeBridge_listDir(JNIEnv *env, jobject, jlong h
 		char line[64];
 		snprintf(line, sizeof(line), "!error!\t0\t%d", n);
 		jobjectArray result = env->NewObjectArray(1, stringClass, nullptr);
-		env->SetObjectArrayElement(result, 0, env->NewStringUTF(line));
+		env->SetObjectArrayElement(result, 0, jni_new_string(env, line));
 		return result;
 	}
 	int truncated = 0;
@@ -291,13 +344,13 @@ Java_dev_shivampingale_vcport_NativeBridge_listDir(JNIEnv *env, jobject, jlong h
 			(unsigned long long) entries[i].size,
 			(unsigned) entries[i].dos_date,
 			(unsigned) entries[i].dos_time);
-		env->SetObjectArrayElement(result, i, env->NewStringUTF(line));
+		env->SetObjectArrayElement(result, i, jni_new_string(env, line));
 	}
 	if (truncated)
 	{
 		char line[64];
 		snprintf(line, sizeof(line), "!truncated!\t0\t%d", cap);
-		env->SetObjectArrayElement(result, n, env->NewStringUTF(line));
+		env->SetObjectArrayElement(result, n, jni_new_string(env, line));
 	}
 	return result;
 }
@@ -305,7 +358,7 @@ Java_dev_shivampingale_vcport_NativeBridge_listDir(JNIEnv *env, jobject, jlong h
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_dev_shivampingale_vcport_NativeBridge_listRoot(JNIEnv *env, jobject obj, jlong handle)
 {
-	return Java_dev_shivampingale_vcport_NativeBridge_listDir(env, obj, handle, env->NewStringUTF("/"), 0);
+	return Java_dev_shivampingale_vcport_NativeBridge_listDir(env, obj, handle, jni_new_string(env, "/"), 0);
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -415,19 +468,26 @@ Java_dev_shivampingale_vcport_NativeBridge_unwrapFile(
 {
 	if (!src || !destDir || !password)
 		return nullptr;
-	std::string cSrc, cDir, cPassword;
+	std::string cSrc, cDir, cPassword, cLegacy;
 	if (jni_copy_utf(env, src, cSrc) != VC_OK ||
 		jni_copy_utf(env, destDir, cDir) != VC_OK ||
-		jni_copy_utf(env, password, cPassword) != VC_OK)
+		jni_copy_utf(env, password, cPassword, &cLegacy) != VC_OK)
 		return nullptr;
 	char outPath[1024];
 	outPath[0] = 0;
 	int rc = vc_unwrap_file(cSrc.c_str(), cDir.c_str(), cPassword.c_str(), cPassword.size(),
 		outPath, sizeof(outPath));
+	if (rc == VC_ERR_PASSWORD && !cLegacy.empty())
+	{
+		outPath[0] = 0;
+		rc = vc_unwrap_file(cSrc.c_str(), cDir.c_str(), cLegacy.c_str(), cLegacy.size(),
+			outPath, sizeof(outPath));
+	}
 	jni_wipe_string(cPassword);
+	jni_wipe_string(cLegacy);
 	if (rc != VC_OK)
 		return nullptr;
-	return env->NewStringUTF(outPath);
+	return jni_new_string(env, outPath);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -451,7 +511,7 @@ Java_dev_shivampingale_vcport_NativeBridge_generatePassword(JNIEnv *env, jobject
 		vc_secure_wipe(buf, sizeof(buf));
 		return nullptr;
 	}
-	jstring result = env->NewStringUTF(buf);
+	jstring result = jni_new_string(env, buf);
 	vc_secure_wipe(buf, sizeof(buf));
 	return result;
 }
@@ -548,9 +608,9 @@ Java_dev_shivampingale_vcport_NativeBridge_changeHeader(
 {
 	if (!path)
 		return VC_ERR_ARGUMENT;
-	std::string cPath, cPassword, cNewPassword, cKdf;
+	std::string cPath, cPassword, cNewPassword, cKdf, cLegacy;
 	if (jni_copy_utf(env, path, cPath) != VC_OK ||
-		jni_copy_utf(env, password, cPassword) != VC_OK ||
+		jni_copy_utf(env, password, cPassword, &cLegacy) != VC_OK ||
 		jni_copy_utf(env, newPassword, cNewPassword) != VC_OK ||
 		jni_copy_utf(env, newKdf, cKdf) != VC_OK)
 		return VC_ERR_ARGUMENT;
@@ -583,8 +643,17 @@ Java_dev_shivampingale_vcport_NativeBridge_changeHeader(
 		options.new_keyfile_count = newPtrs.size();
 	}
 	int rc = vc_change_header(&options);
+	if (rc == VC_ERR_PASSWORD && !cLegacy.empty())
+	{
+		/* Old password from a build before the UTF-8 fix. The new password
+		 * is written as standard UTF-8, so this also migrates the volume. */
+		options.password = cLegacy.c_str();
+		options.password_len = cLegacy.size();
+		rc = vc_change_header(&options);
+	}
 	jni_wipe_string(cPassword);
 	jni_wipe_string(cNewPassword);
+	jni_wipe_string(cLegacy);
 	return rc;
 }
 
@@ -592,10 +661,10 @@ extern "C" JNIEXPORT jint JNICALL
 Java_dev_shivampingale_vcport_NativeBridge_backupHeaders(
 	JNIEnv *env, jobject, jstring volumePath, jstring backupPath, jstring password, jint pim, jobjectArray keyfiles)
 {
-	std::string cVol, cBak, cPassword;
+	std::string cVol, cBak, cPassword, cLegacy;
 	if (jni_copy_utf(env, volumePath, cVol) != VC_OK ||
 		jni_copy_utf(env, backupPath, cBak) != VC_OK ||
-		jni_copy_utf(env, password, cPassword) != VC_OK)
+		jni_copy_utf(env, password, cPassword, &cLegacy) != VC_OK)
 		return VC_ERR_ARGUMENT;
 	std::vector<std::string> owned;
 	std::vector<const char *> ptrs;
@@ -603,7 +672,11 @@ Java_dev_shivampingale_vcport_NativeBridge_backupHeaders(
 		return VC_ERR_ARGUMENT;
 	int rc = vc_backup_headers(cVol.c_str(), cBak.c_str(), cPassword.c_str(), cPassword.size(), pim,
 		ptrs.empty() ? nullptr : ptrs.data(), ptrs.size());
+	if (rc == VC_ERR_PASSWORD && !cLegacy.empty())
+		rc = vc_backup_headers(cVol.c_str(), cBak.c_str(), cLegacy.c_str(), cLegacy.size(), pim,
+			ptrs.empty() ? nullptr : ptrs.data(), ptrs.size());
 	jni_wipe_string(cPassword);
+	jni_wipe_string(cLegacy);
 	return rc;
 }
 
@@ -611,10 +684,10 @@ extern "C" JNIEXPORT jint JNICALL
 Java_dev_shivampingale_vcport_NativeBridge_restoreHeaders(
 	JNIEnv *env, jobject, jstring volumePath, jstring backupPath, jstring password, jint pim, jobjectArray keyfiles)
 {
-	std::string cVol, cBak, cPassword;
+	std::string cVol, cBak, cPassword, cLegacy;
 	if (jni_copy_utf(env, volumePath, cVol) != VC_OK ||
 		jni_copy_utf(env, backupPath, cBak) != VC_OK ||
-		jni_copy_utf(env, password, cPassword) != VC_OK)
+		jni_copy_utf(env, password, cPassword, &cLegacy) != VC_OK)
 		return VC_ERR_ARGUMENT;
 	std::vector<std::string> owned;
 	std::vector<const char *> ptrs;
@@ -622,7 +695,11 @@ Java_dev_shivampingale_vcport_NativeBridge_restoreHeaders(
 		return VC_ERR_ARGUMENT;
 	int rc = vc_restore_headers(cVol.c_str(), cBak.c_str(), cPassword.c_str(), cPassword.size(), pim,
 		ptrs.empty() ? nullptr : ptrs.data(), ptrs.size());
+	if (rc == VC_ERR_PASSWORD && !cLegacy.empty())
+		rc = vc_restore_headers(cVol.c_str(), cBak.c_str(), cLegacy.c_str(), cLegacy.size(), pim,
+			ptrs.empty() ? nullptr : ptrs.data(), ptrs.size());
 	jni_wipe_string(cPassword);
+	jni_wipe_string(cLegacy);
 	return rc;
 }
 
@@ -641,7 +718,7 @@ Java_dev_shivampingale_vcport_NativeBridge_volumeInfo(JNIEnv *env, jobject, jlon
 	char buf[512];
 	if (!jni_live_handle(handle) || vc_volume_info((VcVolume *) handle, buf, sizeof(buf)) != VC_OK)
 		return nullptr;
-	return env->NewStringUTF(buf);
+	return jni_new_string(env, buf);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -657,8 +734,8 @@ Java_dev_shivampingale_vcport_NativeBridge_benchmark(JNIEnv *env, jobject)
 {
 	char buf[2048];
 	if (vc_benchmark(buf, sizeof(buf)) != VC_OK)
-		return env->NewStringUTF("Benchmark failed.");
-	return env->NewStringUTF(buf);
+		return jni_new_string(env, "Benchmark failed.");
+	return jni_new_string(env, buf);
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -699,7 +776,7 @@ Java_dev_shivampingale_vcport_NativeBridge_progressPhase(JNIEnv *env, jobject)
 {
 	char phase[96];
 	vc_progress_phase(phase, sizeof(phase));
-	return env->NewStringUTF(phase);
+	return jni_new_string(env, phase);
 }
 
 extern "C" JNIEXPORT void JNICALL

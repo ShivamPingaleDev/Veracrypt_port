@@ -169,6 +169,23 @@ class WhiteBoxTests(unittest.TestCase):
             ).exists()
         )
 
+    def test_files_provider_ids_carry_no_native_handle(self) -> None:
+        provider = read(
+            "ports/android/app/src/main/java/dev/shivampingale/vcport/VolumeDocumentsProvider.kt"
+        )
+        self.assertIn("OtgMountShare.handleFor(rootId)", provider)
+        self.assertIn("SecureRandom", provider)
+        self.assertNotIn("parts[0].toLongOrNull()", provider)
+        self.assertNotIn('"$handle:', provider)
+        main = read_android_ui()
+        self.assertNotIn('Root("v${vol.handle}"', main)
+
+    def test_jni_strings_are_standard_utf8(self) -> None:
+        jni = read("ports/shared/android_jni.cpp")
+        self.assertNotIn("env->GetStringUTFChars(", jni)
+        self.assertNotIn("env->NewStringUTF(", jni)
+        self.assertIn("utf16_to_utf8", jni)
+
     def test_wrap_rejects_tamper_and_wrong_password(self) -> None:
         wrap = read("ports/shared/test_wrap_main.cpp")
         self.assertIn("wrong password is rejected", wrap)
