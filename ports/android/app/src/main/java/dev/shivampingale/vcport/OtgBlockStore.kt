@@ -91,8 +91,14 @@ object OtgBlockStore {
     /** How long [release] waits for IO already in flight. One USB timeout plus margin. */
     var drainTimeoutMs = 10_000L
 
-    fun bindFile(file: java.io.File, byteOffset: Long, byteLength: Long, label: String, blockSize: Int = 512): String =
-        bindIo(FileBlockIo(file, blockSize), byteOffset, byteLength, label, "")
+    fun bindFile(
+        file: java.io.File,
+        byteOffset: Long,
+        byteLength: Long,
+        label: String,
+        blockSize: Int = 512,
+        deviceName: String = ""
+    ): String = bindIo(FileBlockIo(file, blockSize), byteOffset, byteLength, label, deviceName)
 
     fun bind(scsi: UsbMassStorage, candidate: OtgCandidate): String =
         bindIo(scsi, candidate.byteOffset, candidate.byteLength, candidate.label, scsi.deviceName)

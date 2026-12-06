@@ -36,6 +36,9 @@ ios_only="-only-testing:VCPortTests/AppInterfaceSessionTests"
 if [ -f "$PORTS/ios/VCPortTests/OtgAbsentAndPreviewTests.swift" ]; then
 	ios_only="$ios_only -only-testing:VCPortTests/OtgAbsentAndPreviewTests"
 fi
+if [ -f "$PORTS/ios/VCPortTests/MoreCasesWalkTests.swift" ]; then
+	ios_only="$ios_only -only-testing:VCPortTests/MoreCasesWalkTests"
+fi
 if [ -f "$PORTS/ios/VCPortTests/NewFeaturesWalkTests.swift" ]; then
 	ios_only="$ios_only -only-testing:VCPortTests/NewFeaturesWalkTests"
 fi

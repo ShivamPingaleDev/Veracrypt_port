@@ -16,6 +16,7 @@ import org.junit.runners.Suite
     FakeUsbUiTest::class,
     InAppPreviewTest::class,
     NewFeaturesUiWalkTest::class,
+    MoreCasesUiWalkTest::class,
     PanicIntentIgnoredTest::class,
 )
 class UiWalkSuite

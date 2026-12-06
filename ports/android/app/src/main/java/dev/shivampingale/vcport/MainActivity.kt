@@ -480,6 +480,20 @@ class MainActivity : AppCompatActivity() {
     @androidx.annotation.VisibleForTesting
     fun testingStatus(): String = statusState.value
 
+    /** The simulated stick from [testingInjectFakeUsb] is pulled out (USB_DEVICE_DETACHED path). */
+    @androidx.annotation.VisibleForTesting
+    fun testingUnplugFakeUsb() {
+        val done = CountDownLatch(1)
+        runOnUiThread {
+            try {
+                onUsbDeviceLost(FAKE_USB_DEVICE, "was unplugged")
+            } finally {
+                done.countDown()
+            }
+        }
+        done.await(5, TimeUnit.SECONDS)
+    }
+
     @androidx.annotation.VisibleForTesting
     fun testingTransferNamed(names: Set<String>, destLabel: String, move: Boolean): Boolean {
         val started = booleanArrayOf(false)
@@ -1392,7 +1406,8 @@ class MainActivity : AppCompatActivity() {
                                                                     fake,
                                                                     cand.byteOffset,
                                                                     cand.byteLength,
-                                                                    cand.label
+                                                                    cand.label,
+                                                                    deviceName = FAKE_USB_DEVICE
                                                                 )
                                                                 path = otgPath
                                                                 containerUri = null
@@ -3217,7 +3232,8 @@ class MainActivity : AppCompatActivity() {
         val names = mountedVolumesState.value
             .filter { OtgBlockStore.isPath(it.path) }
             .mapNotNull { OtgBlockStore.deviceName(it.path) }
-            .filter { it.isNotEmpty() }
+            // The emulator's simulated stick has no UsbDevice to re-check.
+            .filter { it.isNotEmpty() && it != FAKE_USB_DEVICE }
             .toSet()
         for (name in names) {
             if (!OtgUsb.stillUsable(this, name)) onUsbDeviceLost(name, "is no longer available (unplugged or USB permission removed)")

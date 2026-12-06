@@ -14,6 +14,9 @@ object PanicIntents {
         intent.action == ACTION || intent.hasExtra(EXTRA)
 }
 
+/** Device name the emulator's simulated USB stick is bound under (tests only). */
+const val FAKE_USB_DEVICE = "/dev/bus/usb/fake/001"
+
 const val PANIC_DONE = "Panic wipe complete. Volumes closed. Cache, clipboard, and leftovers are gone."
 
 /**
