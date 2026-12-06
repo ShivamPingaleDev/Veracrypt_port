@@ -14,6 +14,15 @@ extension ContentView {
         pickedContainer = next
     }
 
+    /// The pick behind containerURL, or nil when containerURL came from
+    /// somewhere else (Create, a test, an app-owned file). Never save a
+    /// pick's bytes from a container it was not copied into.
+    var activePicked: PickedContainer? {
+        guard let picked = pickedContainer else { return nil }
+        guard let url = containerURL else { return picked }
+        return url == picked.cacheURL ? picked : nil
+    }
+
     /// Release a dismounted slot's pick unless it is still selected or mounted.
     func releasePickedIfUnused(_ picked: PickedContainer?) {
         guard let picked, picked !== pickedContainer,
@@ -51,6 +60,7 @@ extension ContentView {
                 }
                 switch result {
                 case .success:
+                    picked.cacheURL = dest
                     containerURL = dest
                     status = selectedStatus ?? "Selected \(picked.name)"
                     next?()

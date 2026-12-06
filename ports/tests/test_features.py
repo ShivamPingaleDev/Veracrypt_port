@@ -1111,7 +1111,7 @@ class HumanAndMachineFailureTests(unittest.TestCase):
         patch = sync.split("static func patchInPlace(")[1]
         self.assertIn("forUpdating: url", patch)
         self.assertNotIn("truncate", patch)
-        self.assertLess(patch.index("output.write"), patch.index("digest(back) != digests[i]"))
+        self.assertLess(patch.index("output.write"), patch.index("deviceDigests(url, chunks: chunks)"))
         save = sync.split("private static func saveLocked(")[1].split("static func replaceWhole(")[0]
         self.assertLess(save.index("return .changedElsewhere"), save.index("replaceWhole("))
 

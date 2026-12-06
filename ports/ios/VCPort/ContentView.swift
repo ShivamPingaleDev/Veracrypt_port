@@ -440,9 +440,12 @@ struct ContentView: View {
             Section("Received from another app") {
                 Text(incoming.lastPathComponent)
                 Button("Open as container") {
-                    containerURL = incoming
+                    // Issue #42: never mount the caller's file in place.
+                    if activePicked?.source != incoming || containerURL == nil {
+                        ingestPickedContainer(incoming)
+                        incomingFile = incoming
+                    }
                     selectedTab = 0
-                    status = "Selected \(incoming.lastPathComponent)"
                 }
                 Button("Share encrypted file") {
                     SystemShare.present(items: [incoming])
@@ -807,7 +810,7 @@ struct ContentView: View {
             return url
         }
         // A picked file is copied again by copyPickedIntoCache, off the main queue.
-        if pickedContainer != nil { return nil }
+        if activePicked != nil { return nil }
         guard let url = containerURL, let copied = copyScopedFile(url),
               FileManager.default.isReadableFile(atPath: copied.path) else {
             return nil
@@ -830,7 +833,7 @@ struct ContentView: View {
     }
 
     func startOpenVolume() {
-        if let picked = pickedContainer, containerURL.map({ !FileManager.default.isReadableFile(atPath: $0.path) }) ?? true {
+        if let picked = activePicked, containerURL.map({ !FileManager.default.isReadableFile(atPath: $0.path) }) ?? true {
             // The app copy was saved back and wiped at the last dismount.
             copyPickedIntoCache(picked) { startOpenVolume() }
             return
@@ -841,7 +844,7 @@ struct ContentView: View {
                 : AppStorageSpace.lastError
             return
         }
-        let picked = pickedContainer
+        let picked = activePicked
         guard let url = ensureContainerURL() else {
             status = AppStorageSpace.lastError.isEmpty
                 ? "Could not read the container file. Pick it again from Files."
@@ -2227,7 +2230,7 @@ struct ContentView: View {
     /// (USB drive, Files) too, or say plainly that only the copy changed.
     /// Before this, a new password never reached a Files-picked container.
     func saveHeaderChangeToPicked(_ success: String) {
-        guard let picked = pickedContainer, let cache = containerURL,
+        guard let picked = activePicked, let cache = containerURL,
               mountedCachePath(cache.path),
               FileManager.default.isReadableFile(atPath: cache.path) else { return }
         beginWork("Saving the new header to \(picked.name)…")

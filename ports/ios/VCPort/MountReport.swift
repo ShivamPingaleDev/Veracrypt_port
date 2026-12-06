@@ -20,6 +20,8 @@ enum MountReport {
             return "\(base) The file changed outside VC Port since it was opened, so it was not overwritten."
         case .partlyWritten?:
             return "Not saved: \(which). The write stopped part-way, so the file on the drive may hold only some of the changes."
+        case .verifyFailed?:
+            return "Not saved: \(which). The file on the drive did not read back the same as the app copy. Do not rely on it until a save works."
         default:
             return base
         }

@@ -289,6 +289,19 @@ class Phase5IosTests(unittest.TestCase):
         self.assertLess(save.index("return .driveMissing"), save.index("replaceWhole("))
         self.assertLess(save.index("return .changedElsewhere"), save.index("replaceWhole("))
         self.assertIn("F_FULLFSYNC", sync)
+        # Verify, never assume: read back from the device (F_NOCACHE) and
+        # fail closed. The staged copy is checked before the swap, and the
+        # drive's chunks are checked before any in-place write.
+        self.assertIn("F_NOCACHE", sync)
+        whole = sync.split("static func replaceWhole(")[1].split("static func patchInPlace(")[0]
+        self.assertLess(whole.index("deviceDigests(staging) == digests"), whole.index("replaceItemAt"))
+        self.assertLess(whole.index("replaceItemAt"), whole.index("deviceDigests(url) == digests"))
+        patch = sync.split("static func patchInPlace(")[1]
+        self.assertLess(patch.index("outcome = .changedElsewhere"), patch.index("output.write"))
+        self.assertLess(patch.index("output.write"), patch.index("deviceDigests(url, chunks: chunks)"))
+        copy_in = sync.split("static func copyIn(")[1].split("static func cacheDigests(")[0]
+        self.assertIn("deviceDigests(dest) == digests", copy_in)
+        self.assertIn("outcome == .failed", save)
         self.assertIn("NSFileCoordinator", sync)
         # Header changes reach the picked file, not only the app copy.
         self.assertIn("saveHeaderChangeToPicked(success)", view)

@@ -82,6 +82,7 @@ final class PickedContainer {
     fileprivate let saveLock = NSLock()
     private var _baseline: ContainerBaseline?
     private var _lastOutcome: ContainerSync.Outcome?
+    private var _cacheURL: URL?
 
     init(source: URL) {
         self.source = source
@@ -99,6 +100,21 @@ final class PickedContainer {
         set {
             stateLock.lock()
             _baseline = newValue
+            stateLock.unlock()
+        }
+    }
+
+    /// The app copy this pick was last copied into. A pick only applies to
+    /// containerURL when containerURL is this copy.
+    var cacheURL: URL? {
+        get {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return _cacheURL
+        }
+        set {
+            stateLock.lock()
+            _cacheURL = newValue
             stateLock.unlock()
         }
     }
@@ -211,6 +227,9 @@ enum ContainerSync {
         /// A write in place stopped part-way. Data chunks may be new and the
         /// headers old; the volume still opens with the old password.
         case partlyWritten
+        /// Written, but the drive did not read back the same bytes. Do not
+        /// trust the file on the drive until a save succeeds.
+        case verifyFailed
 
         var saved: Bool {
             switch self {
@@ -304,6 +323,12 @@ enum ContainerSync {
                 result = .failure(.changedWhileCopying)
                 return
             }
+            // Check the app copy from storage, not from memory, before use.
+            syncToDevice(output)
+            guard deviceDigests(dest) == digests else {
+                result = .failure(.readFailed)
+                return
+            }
             picked.baseline = ContainerBaseline(chunkSize: chunkSize, digests: digests, stamp: after)
             result = .success(())
         }
@@ -366,18 +391,28 @@ enum ContainerSync {
 
         var outcome: Outcome = .failed
         let sameSize = current.size == base.stamp.size
+        var triedWhole = false
         if current.size <= atomicLimit || !sameSize {
-            outcome = replaceWhole(cache: cache, source: source, expected: current.size)
+            triedWhole = true
+            outcome = replaceWhole(cache: cache, source: source, expected: current.size, digests: current.digests)
         }
-        if !outcome.saved && sameSize {
+        // Fall back to the in-place write only when the whole-file attempt
+        // left the original untouched (.failed), never after a swap.
+        if sameSize && (!triedWhole || outcome == .failed) {
             if picked.reachableSource() == nil { return .driveMissing }
-            outcome = patchInPlace(cache: cache, source: source, chunks: changed, digests: current.digests) {
+            outcome = patchInPlace(
+                cache: cache,
+                source: source,
+                chunks: changed,
+                digests: current.digests,
+                before: base.digests
+            ) {
                 progress(25 + $0 * 3 / 4)
             }
         }
         if outcome.saved, let after = stamp(source) {
             picked.baseline = ContainerBaseline(chunkSize: chunkSize, digests: current.digests, stamp: after)
-        } else if outcome == .partlyWritten {
+        } else if outcome == .partlyWritten || outcome == .verifyFailed {
             // Some chunks are new now. Keep the old stamp check from blocking
             // Save again: take the drive's current state as the new stamp, and
             // mark every chunk changed so the next save rewrites them all.
@@ -390,9 +425,49 @@ enum ContainerSync {
         return outcome
     }
 
-    /// Full copy beside the original, checked, flushed, then swapped in. The
-    /// original is untouched until the swap.
-    static func replaceWhole(cache: URL, source: URL, expected: Int64) -> Outcome {
+    /// Open for reading past the page cache, so a check sees what the
+    /// device holds and not what the app just wrote into memory.
+    static func uncachedReader(_ url: URL) -> FileHandle? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        _ = fcntl(handle.fileDescriptor, F_NOCACHE, 1)
+        return handle
+    }
+
+    /// SHA-256 of each listed chunk, read from the device.
+    static func deviceDigests(_ url: URL, chunks: [Int]) -> [Data]? {
+        guard let handle = uncachedReader(url) else { return nil }
+        defer { try? handle.close() }
+        var out: [Data] = []
+        for i in chunks {
+            guard (try? handle.seek(toOffset: UInt64(i) * UInt64(chunkSize))) != nil,
+                  let data = try? autoreleasepool(invoking: { try handle.read(upToCount: chunkSize) ?? Data() }) else {
+                return nil
+            }
+            out.append(digest(data))
+        }
+        return out
+    }
+
+    /// SHA-256 of every chunk of a file, read from the device.
+    static func deviceDigests(_ url: URL) -> [Data]? {
+        guard let handle = uncachedReader(url) else { return nil }
+        defer { try? handle.close() }
+        var out: [Data] = []
+        while true {
+            guard let data = try? autoreleasepool(invoking: { try handle.read(upToCount: chunkSize) ?? Data() }) else {
+                return nil
+            }
+            if data.isEmpty { break }
+            out.append(digest(data))
+        }
+        return out
+    }
+
+    /// Full copy beside the original, flushed, read back and checked chunk by
+    /// chunk, then swapped in, then the swapped-in file is read back too. The
+    /// original is untouched until the swap; any mismatch before it fails
+    /// closed with the original intact.
+    static func replaceWhole(cache: URL, source: URL, expected: Int64, digests: [Data]) -> Outcome {
         var outcome: Outcome = .failed
         var coordError: NSError?
         NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: source, options: [.forReplacing], error: &coordError) { url in
@@ -409,16 +484,22 @@ enum ContainerSync {
                     try? fm.removeItem(at: staging)
                     return
                 }
-                if let handle = try? FileHandle(forUpdating: staging) {
-                    syncToDevice(handle)
-                    try? handle.close()
+                guard let handle = try? FileHandle(forUpdating: staging) else {
+                    try? fm.removeItem(at: staging)
+                    return
+                }
+                syncToDevice(handle)
+                try? handle.close()
+                guard deviceDigests(staging) == digests else {
+                    try? fm.removeItem(at: staging)
+                    return
                 }
                 if fm.fileExists(atPath: url.path) {
                     _ = try fm.replaceItemAt(url, withItemAt: staging)
                 } else {
                     try fm.moveItem(at: staging, to: url)
                 }
-                outcome = .replaced
+                outcome = deviceDigests(url) == digests ? .replaced : .verifyFailed
             } catch {
                 try? fm.removeItem(at: staging)
             }
@@ -426,19 +507,29 @@ enum ContainerSync {
         return outcome
     }
 
-    /// Write only the changed chunks into the original, then flush and read
-    /// them back. Used when a sibling file cannot be created (Files grants
-    /// only the picked file) or the container is too big to copy each save.
+    /// Write only the changed chunks into the original. Before any write,
+    /// the drive's copy of each of those chunks must still match what was
+    /// copied in, or nothing is written. Data first, headers last, flushed,
+    /// then every written chunk is read back from the device and checked.
     static func patchInPlace(
         cache: URL,
         source: URL,
         chunks: [Int],
         digests: [Data],
+        before: [Data],
         progress: (Int) -> Void
     ) -> Outcome {
         var outcome: Outcome = .failed
         var coordError: NSError?
         NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: source, options: [.forMerging], error: &coordError) { url in
+            let known = chunks.filter { $0 < before.count }
+            if !known.isEmpty {
+                guard let onDrive = deviceDigests(url, chunks: known) else { return }
+                if onDrive != known.map({ before[$0] }) {
+                    outcome = .changedElsewhere
+                    return
+                }
+            }
             guard let input = try? FileHandle(forReadingFrom: cache),
                   let output = try? FileHandle(forUpdating: url) else { return }
             defer {
@@ -460,6 +551,7 @@ enum ContainerSync {
                     try input.seek(toOffset: offset)
                     let chunk = try autoreleasepool { try input.read(upToCount: chunkSize) ?? Data() }
                     guard digest(chunk) == digests[i] else {
+                        // The app copy changed under the save. Stop.
                         outcome = wrote == 0 ? .failed : .partlyWritten
                         return
                     }
@@ -469,18 +561,15 @@ enum ContainerSync {
                     progress((n + 1) * 90 / max(chunks.count, 1))
                 }
                 syncToDevice(output)
-                for i in chunks {
-                    try output.seek(toOffset: UInt64(i) * UInt64(chunkSize))
-                    let back = try autoreleasepool { try output.read(upToCount: chunkSize) ?? Data() }
-                    if digest(back) != digests[i] {
-                        outcome = .partlyWritten
-                        return
-                    }
-                }
-                outcome = .patched(chunks.count)
             } catch {
                 outcome = wrote == 0 ? .failed : .partlyWritten
+                return
             }
+            guard let back = deviceDigests(url, chunks: chunks) else {
+                outcome = .verifyFailed
+                return
+            }
+            outcome = back == chunks.map({ digests[$0] }) ? .patched(chunks.count) : .verifyFailed
         }
         return outcome
     }

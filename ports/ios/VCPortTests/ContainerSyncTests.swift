@@ -112,6 +112,38 @@ final class ContainerSyncTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source), elsewhere)
     }
 
+    /// Never assume: same size and time on the drive is not enough. The
+    /// chunks about to be overwritten must still hold what was copied in.
+    func testInPlaceRefusesWhenTheDriveChunkChangedButTheStampDidNot() throws {
+        ContainerSync.atomicLimit = 0
+        let source = drive.appendingPathComponent("sneaky.hc")
+        try pattern(4 * ContainerSync.chunkSize, seed: 6).write(to: source)
+        let picked = PickedContainer(source: source)
+        let cache = cacheURL()
+        defer { try? FileManager.default.removeItem(at: cache); picked.forget() }
+        _ = try ContainerSync.copyIn(picked, to: cache).get()
+        let stamp = try XCTUnwrap(picked.baseline?.stamp)
+
+        try overwrite(source, at: UInt64(2 * ContainerSync.chunkSize), with: Data(repeating: 0x55, count: 64))
+        try FileManager.default.setAttributes([.modificationDate: stamp.modified as Any], ofItemAtPath: source.path)
+        XCTAssertEqual(ContainerSync.stamp(source), stamp)
+        let onDrive = try Data(contentsOf: source)
+
+        try overwrite(cache, at: UInt64(2 * ContainerSync.chunkSize + 100), with: Data(repeating: 0x66, count: 64))
+        XCTAssertEqual(ContainerSync.save(cache: cache, to: picked), .changedElsewhere)
+        XCTAssertEqual(try Data(contentsOf: source), onDrive)
+    }
+
+    func testCopyInChecksTheCopyItWrote() throws {
+        let source = drive.appendingPathComponent("checked.hc")
+        try pattern(2 * ContainerSync.chunkSize + 7, seed: 7).write(to: source)
+        let picked = PickedContainer(source: source)
+        let cache = cacheURL()
+        defer { try? FileManager.default.removeItem(at: cache); picked.forget() }
+        _ = try ContainerSync.copyIn(picked, to: cache).get()
+        XCTAssertEqual(ContainerSync.deviceDigests(cache), picked.baseline?.digests)
+    }
+
     func testDriveMissingWritesNothingAndKeepsTheCache() throws {
         let source = drive.appendingPathComponent("unplugged.hc")
         try pattern(ContainerSync.chunkSize, seed: 5).write(to: source)
@@ -133,6 +165,8 @@ final class ContainerSyncTests: XCTestCase {
         XCTAssertTrue(line.hasPrefix("Not saved: usb.hc."))
         XCTAssertFalse(line.contains("Original unchanged"))
         XCTAssertEqual(MountReport.saveFailure(["usb.hc"], outcome: .failed), "Not saved: usb.hc. Original unchanged.")
+        let bad = MountReport.saveFailure(["usb.hc"], outcome: .verifyFailed) ?? ""
+        XCTAssertFalse(bad.contains("Original unchanged"))
     }
 
     func testGrantsAreBalanced() {
