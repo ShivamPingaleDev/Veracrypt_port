@@ -391,21 +391,21 @@ class Phase8CiTests(unittest.TestCase):
 
 
 class Phase9LegalVersionTests(unittest.TestCase):
-    def test_current_version_is_0_3_16(self) -> None:
+    def test_current_version_is_0_3_17(self) -> None:
         v = load_version()
-        self.assertEqual(v["port_version"], "0.3.16")
+        self.assertEqual(v["port_version"], "0.3.17")
         self.assertEqual(v["upstream_version"], "1.26.29")
         self.assertEqual(v["upstream_commit"], "b48e31f5b47da7d41025e3f0e02751675e15005a")
         self.assertEqual(v["upstream_git"], "https://github.com/veracrypt/VeraCrypt.git")
         self.assertEqual(v["upstream_tag"], "VeraCrypt_1.26.29")
         plist = read("ports/ios/VCPort/Info.plist")
-        self.assertIn("0.3.16", plist)
+        self.assertIn("0.3.17", plist)
         gradle = read("ports/android/app/build.gradle")
         self.assertIn("versionJson.port_version", gradle)
         self.assertIn("android_version_code", gradle)
-        self.assertEqual(v["android_version_code"], 22)
-        notes = resolve("ports/android/fastlane/metadata/android/en-US/changelogs/22.txt")
-        self.assertTrue(notes.is_file(), "missing Fastlane changelog for versionCode 22")
+        self.assertEqual(v["android_version_code"], 23)
+        notes = resolve("ports/android/fastlane/metadata/android/en-US/changelogs/23.txt")
+        self.assertTrue(notes.is_file(), "missing Fastlane changelog for versionCode 23")
         notes_text = notes.read_text(encoding="utf-8").lower()
         self.assertIn("workers", notes_text)
         self.assertIn("not unbreakable", notes_text)
