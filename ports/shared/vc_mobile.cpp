@@ -884,6 +884,39 @@ static const char *fat_next_component (const char *path, char *out, size_t out_s
 	return path + n;
 }
 
+/* The one entry a listed name refers to (#73). An exact byte match wins.
+ * Without one, a single case-insensitive match is accepted. Returns -1 when
+ * nothing matches and -2 when the name is ambiguous: two exact matches (long
+ * names cut to the same 255-byte prefix) or two case-insensitive matches
+ * with no exact one. An ambiguous name is refused rather than guessed. */
+static int fat_pick_entry (const VcDirEntry *entries, int n, const char *name)
+{
+	int exact = -1, exactCount = 0;
+	int folded = -1, foldedCount = 0;
+	for (int i = 0; i < n; ++i)
+	{
+		if (strcmp (entries[i].name, name) == 0)
+		{
+			if (exact < 0)
+				exact = i;
+			++exactCount;
+		}
+		else if (strcasecmp (entries[i].name, name) == 0)
+		{
+			if (folded < 0)
+				folded = i;
+			++foldedCount;
+		}
+	}
+	if (exactCount == 1)
+		return exact;
+	if (exactCount > 1)
+		return -2;
+	if (foldedCount == 1)
+		return folded;
+	return foldedCount > 1 ? -2 : -1;
+}
+
 static int fat_find_path (VcVolume *volume, const char *path, VcDirEntry *found)
 {
 	if (!path || !found)
@@ -917,15 +950,9 @@ static int fat_find_path (VcVolume *volume, const char *path, VcDirEntry *found)
 			cap = 32768;
 		vc_secure_vector<VcDirEntry> entries ((size_t) cap);
 		int n = fat_parse_dir (&dir[0], dir.size (), &entries[0], cap, 0);
-		int hit = -1;
-		for (int i = 0; i < n; ++i)
-		{
-			if (strcasecmp (entries[i].name, name) == 0)
-			{
-				hit = i;
-				break;
-			}
-		}
+		int hit = fat_pick_entry (&entries[0], n, name);
+		if (hit == -2)
+			return VC_ERR_UNSUPPORTED; /* two entries answer to this name (#73) */
 		if (hit < 0)
 			return VC_ERR_IO;
 		while (*next == '/' || *next == '\\')
@@ -1595,6 +1622,10 @@ static int fat_insert_entry (VcVolume *volume, FatGeom *g, uint32_t dirCluster,
 static int fat_remove_dirent (VcVolume *volume, FatGeom *g, uint32_t dirCluster,
 	vc_bytes &dir, const char *leaf, int free_clusters)
 {
+	/* Collect every entry with its slot range, then remove the one that
+	 * fat_pick_entry chooses, so delete hits the same entry lookup found. */
+	std::vector<VcDirEntry> found;
+	std::vector<std::pair<size_t, size_t> > spans;
 	size_t lfnStart = (size_t) -1;
 	for (size_t i = 0; i + 32 <= dir.size (); i += 32)
 	{
@@ -1619,22 +1650,37 @@ static int fat_remove_dirent (VcVolume *volume, FatGeom *g, uint32_t dirCluster,
 		int got = fat_parse_dir (slice.data (), slice.size (), one, 1, 0);
 		if (got == 1 && strcasecmp (one[0].name, leaf) == 0)
 		{
-			if (free_clusters && one[0].first_cluster >= 2)
-			{
-				int rc = fat_free_chain (volume, g, one[0].first_cluster);
-				if (rc != VC_OK)
-					return rc;
-			}
-			for (size_t k = from; k <= i; k += 32)
-				dir[k] = 0xE5;
-			int rc = fat_store_dir (volume, g, dirCluster, dir);
-			if (rc != VC_OK)
-				return rc;
-			return fat_flush (volume);
+			found.push_back (one[0]);
+			spans.push_back (std::make_pair (from, i));
 		}
 		lfnStart = (size_t) -1;
 	}
-	return VC_ERR_IO;
+	int pick = fat_pick_entry (found.data (), (int) found.size (), leaf);
+	if (!found.empty ())
+		vc_secure_wipe (found.data (), found.size () * sizeof (VcDirEntry));
+	if (pick == -2)
+		return VC_ERR_UNSUPPORTED;
+	if (pick < 0)
+		return VC_ERR_IO;
+	uint32_t firstCluster = 0;
+	{
+		VcDirEntry one[1];
+		vc_bytes slice (dir.begin () + spans[pick].first, dir.begin () + spans[pick].second + 32);
+		if (fat_parse_dir (slice.data (), slice.size (), one, 1, 0) == 1)
+			firstCluster = one[0].first_cluster;
+	}
+	if (free_clusters && firstCluster >= 2)
+	{
+		int rc = fat_free_chain (volume, g, firstCluster);
+		if (rc != VC_OK)
+			return rc;
+	}
+	for (size_t k = spans[pick].first; k <= spans[pick].second; k += 32)
+		dir[k] = 0xE5;
+	int rc = fat_store_dir (volume, g, dirCluster, dir);
+	if (rc != VC_OK)
+		return rc;
+	return fat_flush (volume);
 }
 
 /* src_path is a normal file in cache. FAT files over 4 GiB return

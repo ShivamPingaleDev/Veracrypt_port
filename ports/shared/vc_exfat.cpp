@@ -561,8 +561,16 @@ struct Found
 	int no_fat;
 };
 
+/* Find the entry a listed name refers to (#73). An exact UTF-16 match wins;
+ * without one, a single case-insensitive match is accepted. Two candidates
+ * at the same rank make the name ambiguous: VC_ERR_UNSUPPORTED, so an action
+ * never lands on the wrong entry. VC_ERR_FORMAT means no match. */
 int find_in_dir (const uint8_t *dir, size_t bytes, const char *name, Found *out)
 {
+	uint16_t want[256];
+	size_t nwant = utf8_to_utf16 (name, want, 256);
+	size_t exactAt = 0, foldedAt = 0;
+	int exactCount = 0, foldedCount = 0;
 	for (size_t i = 0; i + 32 <= bytes; )
 	{
 		uint8_t type = dir[i];
@@ -596,6 +604,41 @@ int find_in_dir (const uint8_t *dir, size_t bytes, const char *name, Found *out)
 		}
 		if (names_equal (name16, got, name))
 		{
+			if (got == nwant && memcmp (name16, want, got * 2) == 0)
+			{
+				if (exactCount++ == 0)
+					exactAt = i;
+			}
+			else if (foldedCount++ == 0)
+				foldedAt = i;
+		}
+		i += set;
+	}
+	size_t i;
+	if (exactCount == 1)
+		i = exactAt;
+	else if (exactCount > 1 || foldedCount > 1)
+		return VC_ERR_UNSUPPORTED;
+	else if (foldedCount == 1)
+		i = foldedAt;
+	else
+		return VC_ERR_FORMAT;
+	{
+		uint8_t secondary = dir[i + 1];
+		size_t set = 32u * (1u + secondary);
+		uint16_t name16[256];
+		memset (name16, 0, sizeof (name16));
+		size_t nlen = dir[i + 32 + 3];
+		size_t got = 0;
+		for (uint8_t s = 1; s < secondary && got < nlen; ++s)
+		{
+			const uint8_t *e = dir + i + 32u * (1u + s);
+			if (e[0] != 0xC1)
+				break;
+			for (int k = 0; k < 15 && got < nlen; ++k)
+				name16[got++] = u16 (e + 2 + k * 2);
+		}
+		{
 			memset (out, 0, sizeof (*out));
 			utf16_to_utf8 (name16, (int) got, out->entry.name, sizeof (out->entry.name));
 			uint16_t attr = u16 (dir + i + 4);
@@ -607,9 +650,7 @@ int find_in_dir (const uint8_t *dir, size_t bytes, const char *name, Found *out)
 			out->no_fat = (dir[i + 32 + 1] & 0x02) ? 1 : 0;
 			return VC_OK;
 		}
-		i += set;
 	}
-	return VC_ERR_FORMAT;
 }
 
 int is_root (const char *path)
@@ -1275,7 +1316,7 @@ int vc_exfat_import (VcVolume *volume, const char *dest_dir, const char *src_pat
 	}
 
 	Found exists;
-	if (find_in_dir (dir.data (), dir.size (), name, &exists) == VC_OK)
+	if (find_in_dir (dir.data (), dir.size (), name, &exists) != VC_ERR_FORMAT)
 	{
 		fclose (in);
 		return VC_ERR_FORMAT;
@@ -1406,7 +1447,7 @@ int vc_exfat_mkdir (VcVolume *volume, const char *parent_dir, const char *name)
 		return rc;
 	const int in_root = into.entry.first_cluster < 2;
 	Found exists;
-	if (find_in_dir (dir.data (), dir.size (), name, &exists) == VC_OK)
+	if (find_in_dir (dir.data (), dir.size (), name, &exists) != VC_ERR_FORMAT)
 		return VC_ERR_FORMAT;
 	uint16_t name16[256];
 	size_t nlen = utf8_to_utf16 (name, name16, 256);
@@ -1507,7 +1548,7 @@ int vc_exfat_rename (VcVolume *volume, const char *path, const char *new_name)
 	if (rc != VC_OK)
 		return rc;
 	Found clash;
-	if (find_in_dir (dir.data (), dir.size (), new_name, &clash) == VC_OK)
+	if (find_in_dir (dir.data (), dir.size (), new_name, &clash) != VC_ERR_FORMAT)
 		return VC_ERR_FORMAT;
 	uint16_t name16[256];
 	size_t nlen = utf8_to_utf16 (new_name, name16, 256);
