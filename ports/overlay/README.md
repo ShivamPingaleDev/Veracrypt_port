@@ -16,6 +16,9 @@ Replacements today:
 | `Common/Token.cpp` | No PKCS#11 / EMV smart-card keyfiles |
 | `Common/SecurityToken.h` | Same: official `Keyfile.cpp` includes this name |
 | `Common/EMVToken.h` | Same |
+| `Volume/EncryptionThreadPool.cpp` | Pool stop flag uses atomics (TSan clean) |
+| `Volume/VolumeHeader.cpp` | Sets the key-derivation abort flag with an atomic release store |
+| `Common/Pkcs5.c`, `Crypto/Argon2/src/ref.c`, `opt_sse2.c`, `opt_avx2.c` | Read the abort flag with atomic acquire loads, so a worker racing the header match is not a data race (TSan) |
 
 File keyfiles still use official `src/Volume/Keyfile.cpp`. Phone builds define `TC_PORT_NO_TOKEN`.
 

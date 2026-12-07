@@ -5,7 +5,12 @@ scripts/check-upstream-layout.sh
 scripts/refresh-overlay.sh
 scripts/sync-upstream.sh
 ports/overlay/src/Common/EMVToken.h
+ports/overlay/src/Common/Pkcs5.c
 ports/overlay/src/Common/SecurityToken.h
 ports/overlay/src/Common/Token.cpp
+ports/overlay/src/Crypto/Argon2/src/opt_avx2.c
+ports/overlay/src/Crypto/Argon2/src/opt_sse2.c
+ports/overlay/src/Crypto/Argon2/src/ref.c
 ports/overlay/src/Platform/Unix/File.cpp
 ports/overlay/src/Volume/EncryptionThreadPool.cpp
+ports/overlay/src/Volume/VolumeHeader.cpp

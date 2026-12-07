@@ -17,6 +17,11 @@ macro(vc_prefer_overlay listname)
 		file(RELATIVE_PATH _vc_rel "${VC_SRC}" "${_vc_f}")
 		if(EXISTS "${_VC_OVERLAY_ROOT}/${_vc_rel}")
 			list(APPEND _vc_new "${_VC_OVERLAY_ROOT}/${_vc_rel}")
+			# A copied file keeps its upstream "sibling.h" includes, so let it
+			# see the folder it came from (core.h next to ref.c, and so on).
+			get_filename_component(_vc_dir "${_vc_f}" DIRECTORY)
+			set_property(SOURCE "${_VC_OVERLAY_ROOT}/${_vc_rel}" APPEND
+				PROPERTY INCLUDE_DIRECTORIES "${_vc_dir}")
 		else()
 			list(APPEND _vc_new "${_vc_f}")
 		endif()
@@ -25,6 +30,7 @@ macro(vc_prefer_overlay listname)
 	unset(_vc_new)
 	unset(_vc_f)
 	unset(_vc_rel)
+	unset(_vc_dir)
 endmacro()
 
 vc_prefer_overlay(VC_CRYPTO)
