@@ -1757,6 +1757,9 @@ struct ContentView: View {
     /// The one place panic closes every volume. Close waits for or cancels a
     /// running copy once the per-volume lock lands in native code.
     func closeAllForPanic() {
+        // Cancel every running copy/wipe and close every live native volume at
+        // once. closeVolume then clears our list; a second close is a no-op.
+        VcMobileBridge.closeAll()
         closeVolume()
     }
 
