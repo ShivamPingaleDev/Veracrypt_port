@@ -1,6 +1,6 @@
 {
-  "port_version": "0.3.16",
-  "android_version_code": 22,
+  "port_version": "0.3.17",
+  "android_version_code": 23,
   "upstream_name": "VeraCrypt",
   "upstream_git": "https://github.com/veracrypt/VeraCrypt.git",
   "upstream_releases": "https://api.github.com/repos/veracrypt/VeraCrypt/releases/latest",
@@ -9,7 +9,7 @@
   "upstream_commit": "b48e31f5b47da7d41025e3f0e02751675e15005a",
   "source_repo": "https://github.com/ShivamPingaleDev/Veracrypt_port",
   "update_manifest": "https://raw.githubusercontent.com/ShivamPingaleDev/Veracrypt_port/master/ports/version.json",
-  "notes": "VC Port 0.3.16 stable alpha: crash-safe saves, FAT/exFAT integrity fixes, faster panic wipe and USB hardening. The production APK is a release build with phone ABIs only, and the debug APK is a separate download. GitHub APKs are debug-signed previews — not a release keystore. Not unbreakable.",
+  "notes": "VC Port 0.3.17 stable alpha: safer save-back and Move, slot switching fixes, FAT/exFAT case-twin safety, and panic closes every volume. The production APK is a release build with phone ABIs only, and the debug APK is a separate download. GitHub APKs are debug-signed previews — not a release keystore. Not unbreakable.",
   "download_url": "https://github.com/ShivamPingaleDev/Veracrypt_port/releases/latest",
   "macos_url": "",
   "android_url": "https://github.com/ShivamPingaleDev/Veracrypt_port/releases/latest",

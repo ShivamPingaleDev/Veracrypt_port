@@ -21,6 +21,15 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "0.3.17",
+          "buildVersion": "23",
+          "date": "2026-12-07T00:00:00-00:00",
+          "localizedDescription": "Alpha. Safer Move and save-back, slot switching fixes, FAT/exFAT case-twin safety, panic closes every volume. Unsigned IPA — sign it yourself.",
+          "downloadURL": "",
+          "size": 0,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.3.16",
           "buildVersion": "22",
           "date": "2026-12-06T00:00:00-00:00",
