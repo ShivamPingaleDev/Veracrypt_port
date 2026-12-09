@@ -6,7 +6,7 @@
 // The CI unsigned IPA does not use it: unsigned builds carry no entitlements,
 // and AltStore/SideStore re-signing has not been checked to keep them.
 // Sources and reasoning: ports/docs/mte/apple-enhanced-security.md
-VC_ENTITLEMENTS_FILE = VCPort/VCPort-EnhancedSecurity.entitlements
+CODE_SIGN_ENTITLEMENTS = EnhancedSecurity.entitlements
 VC_EXTRA_SWIFT_FLAGS = -DVC_ENHANCED_SECURITY
 // Settings the Enhanced Security capability turns on. They apply to code
 // Xcode compiles (the Swift app). The C/C++ core is built by
