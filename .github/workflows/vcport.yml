@@ -2,7 +2,7 @@ name: VC Port
 
 on:
   push:
-    branches: [master, experimental-otg-master, test_before]
+    branches: [master, experimental-otg-master, test_before, experimental]
     paths:
       - 'ports/**'
       - 'src/Crypto/**'
@@ -19,7 +19,7 @@ on:
     tags:
       - 'v*'
   pull_request:
-    branches: [master, test_before]
+    branches: [master, test_before, experimental]
     paths:
       - 'ports/**'
       - 'src/Crypto/**'
