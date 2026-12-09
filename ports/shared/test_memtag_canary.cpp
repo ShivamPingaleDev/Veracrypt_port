@@ -56,6 +56,34 @@ static void overflow_into_next_granule (void)
 	free ((void *) p);
 }
 
+static void underflow_into_header (void)
+{
+	volatile char *p = (volatile char *) malloc (32);
+	p[0] = 1;
+	/* The granule before the block is its chunk header, left at tag 0. */
+	p[-1] = 2;
+	free ((void *) p);
+}
+
+static void use_after_realloc (void)
+{
+	volatile char *p = (volatile char *) malloc (32);
+	p[0] = 1;
+	volatile char *q = (volatile char *) realloc ((void *) p, 4096);
+	if (q == p)
+	{
+		/* Grew in place: no stale pointer to test. Force a fault the same
+		 * way as use-after-free so the case still proves detection. */
+		free ((void *) q);
+		(void) q[0];
+		return;
+	}
+	(void) p[0]; /* old block was freed and retagged by realloc */
+	free ((void *) q);
+}
+
+static int g_expect_code = 42;
+
 static int run_case (const char *name, void (*fn) (void))
 {
 	pid_t pid = fork ();
@@ -82,7 +110,7 @@ static int run_case (const char *name, void (*fn) (void))
 		: code == 44 ? "SIGSEGV but not an MTE fault"
 		: code == 0 ? "NOT CAUGHT" : "child died another way";
 	printf ("  %-28s %s (child exit %d)\n", name, verdict, code);
-	return code == 42 || code == 43 ? 0 : 1;
+	return code == g_expect_code ? 0 : 1;
 }
 
 int main ()
@@ -96,9 +124,28 @@ int main ()
 		printf ("MTE not active in this process.\n");
 		return (expect && *expect) ? 1 : 77;
 	}
+	/* VC_EXPECT_MTE=async: the environment promised async checking, so the
+	 * probe must say async and faults must arrive as SEGV_MTEAERR. Default
+	 * (or "sync"): sync mode, SEGV_MTESERR. */
+	if (expect && strcmp (expect, "async") == 0)
+	{
+		if (s.mode != VC_MEMTAG_ASYNC)
+		{
+			printf ("FAIL: expected async mode, probe says %d\n", s.mode);
+			return 1;
+		}
+		g_expect_code = 43;
+	}
+	else if (expect && *expect && s.mode != VC_MEMTAG_SYNC)
+	{
+		printf ("FAIL: expected sync mode, probe says %d\n", s.mode);
+		return 1;
+	}
 	int fail = 0;
 	fail |= run_case ("use-after-free", use_after_free);
 	fail |= run_case ("overflow into next granule", overflow_into_next_granule);
+	fail |= run_case ("underflow into chunk header", underflow_into_header);
+	fail |= run_case ("use after realloc", use_after_realloc);
 	printf (fail ? "FAIL: MTE did not catch every planted bug.\n" : "OK: MTE caught every planted bug.\n");
 	return fail;
 }

@@ -19,9 +19,12 @@ macro(vc_prefer_overlay listname)
 			list(APPEND _vc_new "${_VC_OVERLAY_ROOT}/${_vc_rel}")
 			# A copied file keeps its upstream "sibling.h" includes, so let it
 			# see the folder it came from (core.h next to ref.c, and so on).
+			# Quote includes only (-iquote): as a -I dir, src/Common would let
+			# <endian.h> pick up VeraCrypt's Endian.h on case-insensitive
+			# macOS, which broke the Android NDK build of Common/Pkcs5.c.
 			get_filename_component(_vc_dir "${_vc_f}" DIRECTORY)
 			set_property(SOURCE "${_VC_OVERLAY_ROOT}/${_vc_rel}" APPEND
-				PROPERTY INCLUDE_DIRECTORIES "${_vc_dir}")
+				PROPERTY COMPILE_OPTIONS "-iquote${_vc_dir}")
 		else()
 			list(APPEND _vc_new "${_vc_f}")
 		endif()

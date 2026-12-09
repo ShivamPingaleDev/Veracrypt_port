@@ -1,0 +1,21 @@
+2026-12-09T06:39:46.5844263Z [36;1m  ports/scripts/check-memtag.sh --release "$apk"[0m
+2026-12-09T06:39:46.5844580Z [36;1mdone[0m
+2026-12-09T06:39:46.5844898Z [36;1mfor apk in ports/android/app/build/outputs/apk/foss/memtag/*.apk; do[0m
+2026-12-09T06:39:46.5845330Z [36;1m  ports/scripts/check-memtag.sh --memtag "$apk"[0m
+2026-12-09T06:39:46.5845653Z [36;1mdone[0m
+2026-12-09T06:39:46.5905734Z shell: /usr/bin/bash -e {0}
+2026-12-09T06:39:46.5905984Z env:
+2026-12-09T06:39:46.5906336Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-09T06:39:46.5906843Z   JAVA_HOME_17_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-09T06:39:46.5907273Z   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+2026-12-09T06:39:46.5907557Z ##[endgroup]
+2026-12-09T06:39:47.6036198Z OK    memtagMode=sync (2)
+2026-12-09T06:39:47.6059000Z OK    gwpAsanMode=always (1)
+2026-12-09T06:39:47.6082706Z OK    allowNativeHeapPointerTagging=true (true)
+2026-12-09T06:39:48.2694252Z FAIL  release libvcport.so has 1 MTE tagging instructions (memtag build leaked into release)
+2026-12-09T06:39:48.2748389Z ##[error]Process completed with exit code 1.
+2026-12-09T06:39:48.2890587Z Post job cleanup.
+2026-12-09T06:39:48.4391240Z (node:4298) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-09T06:39:48.4392140Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-09T06:39:48.4597268Z Post job cleanup.
+2026-12-09T06:39:48.5718843Z [command]/usr/bin/git version

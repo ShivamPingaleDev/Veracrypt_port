@@ -1,0 +1,61 @@
+2026-12-09T06:43:14.5712614Z ##[group]Run ./gradlew :app:assembleFossRelease :app:assembleFossDebug :app:assembleGithubRelease :app:assembleFossMemtag --no-daemon
+2026-12-09T06:43:14.5713605Z [36;1m./gradlew :app:assembleFossRelease :app:assembleFossDebug :app:assembleGithubRelease :app:assembleFossMemtag --no-daemon[0m
+2026-12-09T06:43:14.5775409Z shell: /usr/bin/bash -e {0}
+2026-12-09T06:43:14.5775953Z env:
+2026-12-09T06:43:14.5776284Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-09T06:48:41.3557202Z > Task :app:assembleFossRelease
+2026-12-09T06:48:56.1556179Z > Task :app:assembleFossDebug
+2026-12-09T06:50:07.6507265Z > Task :app:assembleFossMemtag
+2026-12-09T06:50:14.7539834Z > Task :app:assembleGithubRelease
+2026-12-09T06:50:14.8357327Z BUILD SUCCESSFUL in 7m
+2026-12-09T06:50:15.1708265Z ##[group]Run export OBJDUMP="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
+2026-12-09T06:50:15.1709111Z [36;1mexport OBJDUMP="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"[0m
+2026-12-09T06:50:15.1709956Z [36;1mfor apk in ports/android/app/build/outputs/apk/foss/release/*.apk ports/android/app/build/outputs/apk/github/release/*.apk; do[0m
+2026-12-09T06:50:15.1710620Z [36;1m  ports/scripts/check-arm-accel.sh --apk "$apk"[0m
+2026-12-09T06:50:15.1710934Z [36;1mdone[0m
+2026-12-09T06:50:15.1771016Z shell: /usr/bin/bash -e {0}
+2026-12-09T06:50:15.1771263Z env:
+2026-12-09T06:50:15.1771568Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-09T06:50:15.1772061Z   JAVA_HOME_17_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-09T06:50:15.1772470Z   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+2026-12-09T06:50:15.1772762Z ##[endgroup]
+2026-12-09T06:50:15.8905465Z /tmp/tmp.EEzoQYXU7m/lib/arm64-v8a/libvcport.so: aese/aesd=140 sha256h=16
+2026-12-09T06:50:16.5504401Z /tmp/tmp.pd7Estbkpa/lib/arm64-v8a/libvcport.so: aese/aesd=140 sha256h=16
+2026-12-09T06:50:16.5579685Z ##[group]Run export OBJDUMP="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
+2026-12-09T06:50:16.5580526Z [36;1mexport OBJDUMP="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"[0m
+2026-12-09T06:50:16.5581111Z [36;1mexport AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"[0m
+2026-12-09T06:50:16.5581775Z [36;1mfor apk in ports/android/app/build/outputs/apk/foss/release/*.apk ports/android/app/build/outputs/apk/github/release/*.apk; do[0m
+2026-12-09T06:50:16.5582434Z [36;1m  ports/scripts/check-memtag.sh --release "$apk"[0m
+2026-12-09T06:50:16.5582754Z [36;1mdone[0m
+2026-12-09T06:50:16.5583077Z [36;1mfor apk in ports/android/app/build/outputs/apk/foss/memtag/*.apk; do[0m
+2026-12-09T06:50:16.5583525Z [36;1m  ports/scripts/check-memtag.sh --memtag "$apk"[0m
+2026-12-09T06:50:16.5583835Z [36;1mdone[0m
+2026-12-09T06:50:16.5643861Z shell: /usr/bin/bash -e {0}
+2026-12-09T06:50:16.5644116Z env:
+2026-12-09T06:50:16.5644480Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-09T06:50:16.5644987Z   JAVA_HOME_17_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-09T06:50:16.5645413Z   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+2026-12-09T06:50:16.5645937Z ##[endgroup]
+2026-12-09T06:50:16.8821034Z OK    memtagMode=sync (2)
+2026-12-09T06:50:16.8844108Z OK    gwpAsanMode=always (1)
+2026-12-09T06:50:16.8868008Z OK    allowNativeHeapPointerTagging=true (true)
+2026-12-09T06:50:17.5501458Z       MTE-encoded instructions: 1, stack-tag frame starts (irg xN, sp): 0
+2026-12-09T06:50:17.5515193Z         1fac2c: d9200908     	stg	x8, [x8]
+2026-12-09T06:50:17.5517743Z OK    no stack tagging (no irg xN, sp) in release libvcport.so
+2026-12-09T06:50:17.5881633Z OK    memtagMode=sync (2)
+2026-12-09T06:50:17.5909561Z OK    gwpAsanMode=always (1)
+2026-12-09T06:50:17.5935282Z OK    allowNativeHeapPointerTagging=true (true)
+2026-12-09T06:50:18.2685110Z       MTE-encoded instructions: 1, stack-tag frame starts (irg xN, sp): 0
+2026-12-09T06:50:18.2698899Z         1fac2c: d9200908     	stg	x8, [x8]
+2026-12-09T06:50:18.2701183Z OK    no stack tagging (no irg xN, sp) in release libvcport.so
+2026-12-09T06:50:18.3076199Z OK    memtagMode=sync (2)
+2026-12-09T06:50:18.3099648Z OK    gwpAsanMode=always (1)
+2026-12-09T06:50:18.3123391Z OK    allowNativeHeapPointerTagging=true (true)
+2026-12-09T06:50:19.0112855Z       MTE-encoded instructions: 5338, stack-tag frame starts (irg xN, sp): 357
+2026-12-09T06:50:19.0126271Z         113d90: 9adf13f8     	irg	x24, sp
+2026-12-09T06:50:19.0126702Z         113d94: 91901714     	addg	x20, x24, #0x100, #0x5
+2026-12-09T06:50:19.0127056Z         113d98: 918e0717     	addg	x23, x24, #0xe0, #0x1
+2026-12-09T06:50:19.0127381Z         113d9c: 918c0b0b     	addg	x11, x24, #0xc0, #0x2
+2026-12-09T06:50:19.0127691Z         113da0: 918a0f15     	addg	x21, x24, #0xa0, #0x3
+2026-12-09T06:50:19.0128440Z OK    357 stack-tagged frames in libvcport.so
+2026-12-09T06:50:19.6660925Z /tmp/tmp.KCxuQ0qC36/lib/arm64-v8a/libvcport.so: aese/aesd=140 sha256h=16

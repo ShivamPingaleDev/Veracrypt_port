@@ -81,4 +81,27 @@ else
 	else echo "FAIL  memtag build has no stack-tagged frames"; fail=1; fi
 	OBJDUMP="$OD" "$HERE/check-arm-accel.sh" "$SO" || fail=1
 fi
+
+# bionic docs/mte.md: the linker records the build's memtag mode and stack
+# tagging in the ELF; "llvm-readelf --memtag" shows it. The memtag build
+# must say sync + stack; the release library must carry no memtag request.
+RE="$(dirname "$OD")/llvm-readelf"
+[ -x "$RE" ] || RE="llvm-readelf"
+if "$RE" --memtag "$SO" > "$TMP/memtag-elf.txt" 2>&1; then
+	sed 's/^/      /' "$TMP/memtag-elf.txt" | head -20
+	if [ "$MODE" = "--memtag" ]; then
+		if grep -qiE 'sync' "$TMP/memtag-elf.txt" && grep -qiE 'stack' "$TMP/memtag-elf.txt"; then
+			echo "OK    ELF memtag note asks for sync mode and stack tagging"
+		else
+			echo "FAIL  memtag build ELF has no sync/stack memtag request"; fail=1
+		fi
+	elif grep -qiE 'sync|async|stack:? *(enabled|1)' "$TMP/memtag-elf.txt"; then
+		echo "FAIL  release library ELF carries a memtag request"; fail=1
+	else
+		echo "OK    release library ELF carries no memtag request"
+	fi
+else
+	echo "      llvm-readelf --memtag not supported here; ELF note not checked"
+	sed 's/^/      /' "$TMP/memtag-elf.txt" | head -3
+fi
 exit "$fail"
