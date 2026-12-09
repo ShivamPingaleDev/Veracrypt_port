@@ -10,8 +10,10 @@
 #
 # Order of trust:
 #  1. vc_memtag_canary WITHOUT tagging must report MTE off (exit 77).
-#  2. vc_memtag_canary WITH tagging must catch a planted use-after-free and
-#     overflow as SEGV_MTESERR. If it does not, nothing after it counts.
+#  2. vc_memtag_canary with async tagging must catch every planted bug
+#     (use-after-free, overflow, underflow, use after realloc) as
+#     SEGV_MTEAERR, and with sync tagging as SEGV_MTESERR. If it does not,
+#     nothing after it counts.
 #  3. vc_memtag_test must see hw MTE and sync mode.
 #  4. The real test binaries then run with tagging on; any tag fault fails.
 #
@@ -58,6 +60,20 @@ if [ "$rc" -ne 77 ]; then
 	echo "FAIL  canary without tagging exited $rc, want 77 (MTE off)"; exit 1
 fi
 echo "PASS  canary without tagging: MTE reported off"
+
+# glibc.mem.tagging bits (glibc manual, Memory Related Tunables): bit 0 =
+# tag malloc memory, bit 1 = precise (sync) faults, bit 2 = system-preferred.
+# 1 = tagging with deferred (async) faults: the NDK's production mode.
+echo "::group::canary, async tagging (glibc.mem.tagging=1)"
+set +e
+GLIBC_TUNABLES=glibc.mem.tagging=1 VC_EXPECT_MTE=async run vc_memtag_canary
+rc=$?
+set -e
+echo "::endgroup::"
+if [ "$rc" -ne 0 ]; then
+	echo "FAIL  async canary exited $rc (every planted bug must be caught as SEGV_MTEAERR)"; exit 1
+fi
+echo "PASS  async canary: every planted bug caught as SEGV_MTEAERR"
 
 export GLIBC_TUNABLES=glibc.mem.tagging=3
 export VC_EXPECT_MTE=sync

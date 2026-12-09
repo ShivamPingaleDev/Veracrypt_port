@@ -9,6 +9,7 @@ and history are in [../MEMORY-TAGGING.md](../MEMORY-TAGGING.md).
 | [aosp-arm-mte.md](aosp-arm-mte.md) | AOSP platform MTE docs (Google) |
 | [grapheneos.md](grapheneos.md) | GrapheneOS features, usage, releases, hardened_malloc |
 | [apple-enhanced-security.md](apple-enhanced-security.md) | Apple MIE blog, Enhanced Security docs, entitlements, DTS forum |
+| [testing.md](testing.md) | What each source asks for in testing, and the test matrix |
 | [evidence/](evidence/README.md) | Raw CI logs: QEMU MTE run, APK checks, and the failed runs |
 
 ## What the sources require or recommend
