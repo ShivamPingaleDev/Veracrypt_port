@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Opt-in only: used when Signing.local.xcconfig includes
+	     EnhancedSecurity.xcconfig. The default build and the unsigned IPA keep
+	     VCPort.entitlements. See ports/docs/mte/apple-enhanced-security.md. -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)dev.shivampingale.vcport</string>
+	</array>
+	<!-- Every hardened-process.* key needs these two (Apple entitlement docs). -->
+	<key>com.apple.security.hardened-process</key>
+	<true/>
+	<!-- 2 or greater also turns on guard objects for freed memory. -->
+	<key>com.apple.security.hardened-process.enhanced-security-version-string</key>
+	<string>2</string>
+	<!-- Hardware memory tagging (EMTE, A19 / M5 and later; ignored elsewhere). -->
+	<key>com.apple.security.hardened-process.checked-allocations</key>
+	<true/>
+	<!-- Soft mode: tag faults become simulated crash reports, the app keeps
+	     running. Apple's documented first step; drop it once reports are clean
+	     and Apple supports hard mode for third-party apps. -->
+	<key>com.apple.security.hardened-process.checked-allocations.soft-mode</key>
+	<true/>
+	<key>com.apple.security.hardened-process.hardened-heap</key>
+	<true/>
+	<key>com.apple.security.hardened-process.dyld-ro</key>
+	<true/>
+</dict>
+</plist>

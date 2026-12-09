@@ -157,6 +157,10 @@ final class AppInterfaceSessionTests: XCTestCase {
         waitStatus("Test vectors passed", 180)
         XCTAssertTrue(onMainValue { t.status() }.contains("CRC-32 self-test passed"))
         XCTAssertTrue(onMainValue { t.status() }.contains("Argon2id self-test passed"))
+        onMain { t.showMemtagStatus() }
+        waitStatus("Memory tagging:", 5)
+        // iOS has no documented probe: the app must not claim tagging is on.
+        XCTAssertFalse(onMainValue { t.status() }.contains("Memory tagging: on"))
         onMain { t.showVolumeProperties() }
         waitUntil(15) {
             let info = t.volumeInfo() ?? t.status()

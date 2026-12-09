@@ -989,6 +989,22 @@ class IosHighThreatTests(unittest.TestCase):
         self.assertIn("<key>NSPrivacyCollectedDataTypes</key>", privacy)
         self.assertIn("<array/>", privacy)
 
+    def test_xcconfig_comments_have_no_include(self) -> None:
+        # XcodeGen follows include lines even inside // comments; a commented
+        # self-include in EnhancedSecurity.xcconfig crashed xcodegen in CI.
+        for path in sorted((ROOT / "ports/ios").glob("*.xcconfig")):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.lstrip().startswith("//"):
+                    self.assertNotIn("#include", line, f"{path.name}: {line}")
+
+    def test_enhanced_security_is_opt_in(self) -> None:
+        signing = read("ports/ios/Signing.xcconfig")
+        self.assertIn("CODE_SIGN_ENTITLEMENTS = VCPort/VCPort.entitlements", signing)
+        self.assertNotIn("EnhancedSecurity.xcconfig\"", signing)
+        ent = read("ports/ios/EnhancedSecurity.entitlements")
+        self.assertIn("com.apple.security.hardened-process.checked-allocations.soft-mode", ent)
+        self.assertIn("com.apple.security.hardened-process.enhanced-security-version-string", ent)
+
     def test_entitlements_keychain_only(self) -> None:
         ent = read("ports/ios/VCPort/VCPort.entitlements")
         self.assertIn("keychain-access-groups", ent)

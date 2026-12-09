@@ -67,6 +67,7 @@ final class VcPortTesting {
     var lockSession: () -> Void = {}
     var showVolumeProperties: () -> Void = {}
     var runTestVectors: () -> Void = {}
+    var showMemtagStatus: () -> Void = {}
     var backupHeader: () -> Void = {}
     var changePassword: () -> Void = {}
     var setKdf: () -> Void = {}

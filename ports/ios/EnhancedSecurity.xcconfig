@@ -1,0 +1,22 @@
+// Opt-in Apple Enhanced Security + hardware memory tagging (soft mode).
+// Needs Xcode 26 or later and a signing identity whose profile allows the
+// hardened-process entitlements. To use it, add an include line for this
+// file (hash-include, then "EnhancedSecurity.xcconfig") to the gitignored
+// Signing.local.xcconfig. It is not spelled out here because XcodeGen's
+// xcconfig parser also follows include lines inside comments, and a
+// self-include recursed until xcodegen crashed.
+// The CI unsigned IPA does not use it: unsigned builds carry no entitlements,
+// and AltStore/SideStore re-signing has not been checked to keep them.
+// Sources and reasoning: ports/docs/mte/apple-enhanced-security.md
+CODE_SIGN_ENTITLEMENTS = EnhancedSecurity.entitlements
+VC_EXTRA_SWIFT_FLAGS = -DVC_ENHANCED_SECURITY
+// Settings the Enhanced Security capability turns on. They apply to code
+// Xcode compiles (the Swift app). The C/C++ core is built by
+// build-native.sh; its heap is still tagged because tagging is done by the
+// system allocator for the whole process.
+CLANG_ENABLE_STACK_ZERO_INIT = YES
+CLANG_ENABLE_C_TYPED_ALLOCATOR_SUPPORT = YES
+CLANG_ENABLE_CPLUSPLUS_TYPED_ALLOCATOR_SUPPORT = YES
+ENABLE_SECURITY_COMPILER_WARNINGS = YES
+// Pointer authentication (arm64e) stays off: libvc_mobile.a is an arm64
+// slice, and an arm64e app cannot link it. Next step in MEMORY-TAGGING.md.

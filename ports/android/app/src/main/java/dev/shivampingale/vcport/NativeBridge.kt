@@ -99,6 +99,13 @@ object NativeBridge {
     external fun testVectors(): Int
     /** Official CRC-32, Argon2id, and EncryptionTest::TestAll. */
     external fun autoTest(): Int
+    /**
+     * Hardware memory tagging as the kernel applied it to this process:
+     * [platformProbe, hwSupported, mode, topByteIgnore, stackTaggingBuild].
+     * mode: -1 unknown, 0 off, 1 sync, 2 async, 3 asymmetric.
+     */
+    external fun memtagStatus(): IntArray?
+    external fun memtagStatusText(): String
     external fun resetProgress()
     external fun setProgress(percent: Int, phase: String)
     external fun progressPercent(): Int

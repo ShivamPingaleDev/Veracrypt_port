@@ -198,6 +198,32 @@ int vc_test_vectors (void);
 /* EncryptionTest::TestAll, crc32_selftests, and argon2id_selftest. */
 int vc_auto_test (void);
 
+/* Hardware memory tagging, as the kernel applied it to this process (not as
+ * the manifest asked). iOS has no documented probe: platform_probe is 0 and
+ * mode is VC_MEMTAG_UNKNOWN there. */
+enum
+{
+	VC_MEMTAG_UNKNOWN = -1,
+	VC_MEMTAG_OFF = 0,
+	VC_MEMTAG_SYNC = 1,
+	VC_MEMTAG_ASYNC = 2,
+	VC_MEMTAG_ASYMM = 3
+};
+typedef struct
+{
+	int platform_probe;      /* 1 when this OS lets the app check */
+	int hw_supported;        /* CPU and kernel expose MTE (HWCAP2_MTE) */
+	int mode;                /* VC_MEMTAG_* */
+	int top_byte_ignore;     /* tagged-address ABI on (PR_TAGGED_ADDR_ENABLE) */
+	int stack_tagging_build; /* built with -fsanitize=memtag (debug only) */
+	long tagged_addr_ctrl;   /* raw PR_GET_TAGGED_ADDR_CTRL, -1 if unavailable */
+} VcMemtagStatus;
+int vc_memtag_status (VcMemtagStatus *out);
+/* Decode a PR_GET_TAGGED_ADDR_CTRL value; exposed for host tests. */
+int vc_memtag_decode (long tagged_addr_ctrl);
+/* One plain-language line for the Tools screen. */
+int vc_memtag_status_text (char *out, size_t out_size);
+
 #ifdef __cplusplus
 }
 #endif

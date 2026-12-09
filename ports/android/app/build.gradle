@@ -82,6 +82,25 @@ android {
                 abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
             }
         }
+        // Arm MTE stack + heap instrumentation (NDK "Arm Memory Tagging
+        // Extension" guide; ports/docs/mte/). Debug only, never published:
+        // the native library runs only on MTE phones (Pixel 8 and later),
+        // other phones crash on the first tagging instruction. Same app id
+        // as debug (the contract tests forbid id suffixes), so it replaces it.
+        //   ./gradlew :app:assembleFossMemtag
+        memtag {
+            initWith debug
+            matchingFallbacks = ['debug']
+            ndk {
+                abiFilters.clear()
+                abiFilters 'arm64-v8a'
+            }
+            externalNativeBuild {
+                cmake {
+                    arguments '-DVC_PORT_MEMTAG_STACK=ON'
+                }
+            }
+        }
     }
 
     buildFeatures {
