@@ -244,7 +244,7 @@ internal fun MainActivity.ToolsPane(
                     onEntries = { onEntries(it) },
                     onStatus = { status = it },
                     onSaved = { file ->
-                        if (!testingSkipSystemPickers) onSaveGeneratedKeyfile(file, "volume-header.bak")
+                        if (!skipSystemPickersForTests) onSaveGeneratedKeyfile(file, "volume-header.bak")
                     }
 
                 )
@@ -338,7 +338,7 @@ internal fun MainActivity.ToolsPane(
                     if (!status.startsWith("Already in this session")) {
                         status = "Keyfile generator failed."
                     }
-                } else if (testingSkipSystemPickers) {
+                } else if (skipSystemPickersForTests) {
 
                     status = "Generated and added ${files.first().name}. Save a copy."
                 } else {

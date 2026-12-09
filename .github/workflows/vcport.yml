@@ -119,6 +119,12 @@ jobs:
           for apk in ports/android/app/build/outputs/apk/foss/release/*.apk ports/android/app/build/outputs/apk/github/release/*.apk; do
             ports/scripts/check-arm-accel.sh --apk "$apk"
           done
+      - name: Check release APKs carry no test hooks (#16)
+        run: |
+          ports/scripts/check-release-test-hooks.sh --self-test
+          for apk in ports/android/app/build/outputs/apk/foss/release/*.apk ports/android/app/build/outputs/apk/github/release/*.apk; do
+            ports/scripts/check-release-test-hooks.sh --apk "$apk"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: vcport-production-apk
@@ -153,6 +159,12 @@ jobs:
         run: |
           for ipa in ports/ios/build/VCPort-*-unsigned-preview.ipa; do
             ports/scripts/check-arm-accel.sh --ipa "$ipa"
+          done
+      - name: Check IPA carries no test hooks (#16)
+        run: |
+          ports/scripts/check-release-test-hooks.sh --self-test
+          for ipa in ports/ios/build/VCPort-*-unsigned-preview.ipa; do
+            ports/scripts/check-release-test-hooks.sh --ipa "$ipa"
           done
       - uses: actions/upload-artifact@v4
         with:
