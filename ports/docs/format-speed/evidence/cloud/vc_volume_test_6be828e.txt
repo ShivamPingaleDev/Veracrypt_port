@@ -1,0 +1,215 @@
+  ok  wrong password
+  ok  open fixture
+  ok  write FAT
+  ok  list root count
+  ok  HELLO.TXT at root
+  ok  DOCS folder at root
+  ok  page 0 is HELLO.TXT
+  ok  page 1 is DOCS
+  ok  page 2 is AAA.TXT
+  ok  skip 2 takes AAA+BBB
+  ok  negative skip
+  ok  skip past end
+  ok  export HELLO.TXT
+  ok  HELLO.TXT contents
+  ok  list DOCS
+  ok  NESTED.TXT in DOCS
+  ok  export nested path
+  ok  NESTED.TXT contents
+  ok  reject ..
+  ok  write exFAT marker
+  ok  invalid exFAT boot is not listed as FAT
+  ok  entropy bar fills
+  ok  format temp files
+  ok  create quick volume
+  ok  quick format left the unused part of the volume empty
+  ok  create full volume
+  ok  full format filled the volume
+  ok  create quick nested volume
+  ok  quick nested volume left the nested free space empty
+  ok  create full nested volume
+  ok  full format filled the nested free space
+  ok  open full-formatted nested volume
+  ok  fill temp files
+  ok  full format create A
+  ok  full format create B
+  ok  read raw data area
+  ok  full format: raw data area is noise
+  ok  full format: each volume gets a fresh fill key
+  ok  full format reaches the end of the data area
+  ok  open full-formatted volume
+  ok  data area size
+  ok  read decrypted free space
+  ok  full format: free space decrypts to noise
+  ok  write payload src
+  ok  import into full-formatted volume
+  ok  read back from full-formatted volume
+  ok  full format kept the backup header
+  ok  fill temp files
+  ok  full format create A
+  ok  full format create B
+  ok  read raw data area
+  ok  full format: raw data area is noise
+  ok  full format: each volume gets a fresh fill key
+  ok  full format reaches the end of the data area
+  ok  open full-formatted volume
+  ok  data area size
+  ok  read decrypted free space
+  ok  full format: free space decrypts to noise
+  ok  write payload src
+  ok  import into full-formatted volume
+  ok  read back from full-formatted volume
+  ok  full format kept the backup header
+  ok  fill temp files
+  ok  full format create A
+  ok  full format create B
+  ok  read raw data area
+  ok  full format: raw data area is noise
+  ok  full format: each volume gets a fresh fill key
+  ok  full format reaches the end of the data area
+  ok  open full-formatted volume
+  ok  data area size
+  ok  read decrypted free space
+  ok  full format: free space decrypts to noise
+  ok  write payload src
+  ok  import into full-formatted volume
+  ok  read back from full-formatted volume
+  ok  full format kept the backup header
+  ok  backup header temp file
+  ok  create for backup header check
+  ok  read header areas
+  ok  backup header has its own salt
+  ok  backup header bytes differ
+  ok  backup hidden-header slot differs
+  ok  open from primary header
+  ok  backup and primary headers unlock the same data
+  ok  open from backup header
+  ok  backup and primary headers unlock the same data
+  ok  backup header temp file
+  ok  create for backup header check
+  ok  read header areas
+  ok  backup header has its own salt
+  ok  backup header bytes differ
+  ok  backup hidden-header slot differs
+  ok  open from primary header
+  ok  backup and primary headers unlock the same data
+  ok  open from backup header
+  ok  backup and primary headers unlock the same data
+  ok  open from primary header
+  ok  backup and primary headers unlock the same data
+  ok  open from backup header
+  ok  backup and primary headers unlock the same data
+  ok  create AES(Twofish(Serpent))/HMAC-SHA-512
+  ok  open created cascade volume
+  ok  list created FAT
+  ok  read created boot
+  ok  2MiB volume formats FAT12
+  ok  temp import source
+  ok  write import payload
+  ok  import FROMDEV.TXT
+  ok  FROMDEV.TXT after import
+  ok  export imported file
+  ok  imported contents match
+  ok  temp 32KiB PHOTO.JPG
+  ok  write 32KiB PHOTO.JPG
+  ok  import 32KiB PHOTO.JPG
+  ok  PHOTO.JPG dirent size is 32KiB
+  ok  export 32KiB PHOTO.JPG
+  ok  32KiB PHOTO.JPG roundtrip
+  ok  delete PHOTO.JPG
+  ok  reject duplicate name
+  ok  delete FROMDEV.TXT
+  ok  FROMDEV.TXT gone after delete
+  ok  delete missing file fails
+  ok  mkdir INBOX
+  ok  INBOX folder after mkdir
+  ok  import photo.jpg root
+  ok  import into INBOX
+  ok  import clip.mp4 into INBOX
+  ok  export INBOX/clip.mp4
+  ok  delete photo.jpg
+  ok  delete INBOX/clip.mp4
+  ok  rename NOTE to MEMO
+  ok  MEMO.TXT after rename
+  ok  rmdir non-empty
+  ok  delete MEMO.TXT
+  ok  rmdir empty INBOX
+  ok  wipe free space
+  ok  create exFAT volume
+  ok  open created exFAT volume
+  ok  list created exFAT
+  ok  temp exFAT import source
+  ok  write exFAT payload
+  ok  import into exFAT
+  ok  BIGNAME.TXT on exFAT
+  ok  export exFAT file
+  ok  exFAT contents match
+  ok  exFAT mkdir
+  ok  import into exFAT DOCS
+  ok  export exFAT DOCS/notes.txt
+  ok  delete exFAT DOCS/notes.txt
+  ok  exFAT delete
+  ok  exFAT rmdir
+  ok  exFAT wipe free space
+  ok  create nested hidden volume
+  ok  open outer of nested container
+  ok  list outer FAT
+  ok  open nested hidden volume
+  ok  list nested FAT
+  ok  store secret in hidden volume
+  ok  protect hidden rejects wrong nested password
+  ok  open outer with hidden volume protection
+  ok  outer reports Hidden Volume Protected
+  ok  protection has not tripped yet
+  ok  small outer write stays in outer FAT and is allowed
+  ok  small outer write does not trip protection
+  ok  wipe outer free space is refused before it can overwrite the hidden volume
+  ok  further outer writes stay blocked after protection trips
+  ok  Hidden Volume Protected: Yes (damage prevented!)
+  ok  hidden volume still opens after refused outer wipe
+  ok  export hidden SECRET.TXT
+  ok  hidden file bytes intact after outer write attempt
+  ok  create for header tools
+  ok  backup volume header
+  ok  open volume to corrupt primary header
+  ok  overwrite primary header
+  ok  primary header corruption rejects open
+  ok  open with backup header after corruption
+  ok  restore after primary corruption
+  ok  open after restoring .bak
+  ok  reopen volume to corrupt primary header
+  ok  overwrite primary header again
+  ok  restore from embedded backup header
+  ok  open after embedded restore
+  ok  change volume password
+  ok  old password rejected after change
+  ok  open with new password
+  ok  volume properties
+  ok  info names HMAC-SHA-512
+  ok  restore volume header
+  ok  open original password after restore
+  ok  keyfile generator
+  ok  generated keyfile is 128 bytes
+  ok  set header key derivation algorithm
+  ok  open after KDF change
+  ok  volume properties after KDF
+  ok  info names HMAC-SHA-256
+  ok  add keyfile to volume
+  ok  keyfile volume rejects password-only open
+  ok  open with added keyfile
+  ok  remove all keyfiles from volume
+  ok  open after removing all keyfiles
+  ok  create transfer volume A
+  ok  create transfer volume B
+  ok  open A while B stays closed
+  ok  open A and B in one session
+  ok  import into A
+  ok  export A to staging
+  ok  import staging into B
+  ok  move deletes CROSS.TXT from A
+  ok  A no longer has CROSS.TXT
+  ok  B has CROSS.TXT
+  ok  export B copy
+  ok  moved bytes match
+  ok  test vectors
+VOLUME TESTS PASSED

@@ -1,0 +1,175 @@
+#=============================================================================#
+#            dieharder version 3.31.1 Copyright 2003 Robert G. Brown          #
+#=============================================================================#
+   rng_name    |           filename             |rands/second|
+ file_input_raw|                   s_zero_ct.bin|  4.88e+07  |
+#=============================================================================#
+        test_name   |ntup| tsamples |psamples|  p-value |Assessment
+#=============================================================================#
+   diehard_birthdays|   0|       100|     100|0.72317315|  PASSED  
+# The file file_input_raw was rewound 2 times
+      diehard_operm5|   0|   1000000|     100|0.80668483|  PASSED  
+# The file file_input_raw was rewound 4 times
+  diehard_rank_32x32|   0|     40000|     100|0.12351391|  PASSED  
+# The file file_input_raw was rewound 5 times
+    diehard_rank_6x8|   0|    100000|     100|0.91725883|  PASSED  
+# The file file_input_raw was rewound 6 times
+   diehard_bitstream|   0|   2097152|     100|0.01377071|  PASSED  
+# The file file_input_raw was rewound 10 times
+        diehard_opso|   0|   2097152|     100|0.72256520|  PASSED  
+# The file file_input_raw was rewound 13 times
+        diehard_oqso|   0|   2097152|     100|0.81327535|  PASSED  
+# The file file_input_raw was rewound 14 times
+         diehard_dna|   0|   2097152|     100|0.76003092|  PASSED  
+# The file file_input_raw was rewound 14 times
+diehard_count_1s_str|   0|    256000|     100|0.87684258|  PASSED  
+# The file file_input_raw was rewound 16 times
+diehard_count_1s_byt|   0|    256000|     100|0.83060612|  PASSED  
+# The file file_input_raw was rewound 16 times
+ diehard_parking_lot|   0|     12000|     100|0.84439484|  PASSED  
+# The file file_input_raw was rewound 16 times
+    diehard_2dsphere|   2|      8000|     100|0.49428461|  PASSED  
+# The file file_input_raw was rewound 17 times
+    diehard_3dsphere|   3|      4000|     100|0.28415470|  PASSED  
+# The file file_input_raw was rewound 21 times
+     diehard_squeeze|   0|    100000|     100|0.57709106|  PASSED  
+# The file file_input_raw was rewound 21 times
+        diehard_sums|   0|       100|     100|0.28146514|  PASSED  
+# The file file_input_raw was rewound 21 times
+        diehard_runs|   0|    100000|     100|0.92100869|  PASSED  
+        diehard_runs|   0|    100000|     100|0.33455631|  PASSED  
+# The file file_input_raw was rewound 24 times
+       diehard_craps|   0|    200000|     100|0.48713360|  PASSED  
+       diehard_craps|   0|    200000|     100|0.99265588|  PASSED  
+# The file file_input_raw was rewound 62 times
+ marsaglia_tsang_gcd|   0|  10000000|     100|0.00575552|  PASSED  
+ marsaglia_tsang_gcd|   0|  10000000|     100|0.00014091|   WEAK   
+# The file file_input_raw was rewound 62 times
+         sts_monobit|   1|    100000|     100|0.97452084|  PASSED  
+# The file file_input_raw was rewound 63 times
+            sts_runs|   2|    100000|     100|0.51771342|  PASSED  
+# The file file_input_raw was rewound 63 times
+          sts_serial|   1|    100000|     100|0.60705315|  PASSED  
+          sts_serial|   2|    100000|     100|0.62184667|  PASSED  
+          sts_serial|   3|    100000|     100|0.71483492|  PASSED  
+          sts_serial|   3|    100000|     100|0.19821343|  PASSED  
+          sts_serial|   4|    100000|     100|0.71653656|  PASSED  
+          sts_serial|   4|    100000|     100|0.48249550|  PASSED  
+          sts_serial|   5|    100000|     100|0.24802406|  PASSED  
+          sts_serial|   5|    100000|     100|0.15504908|  PASSED  
+          sts_serial|   6|    100000|     100|0.06286213|  PASSED  
+          sts_serial|   6|    100000|     100|0.85597804|  PASSED  
+          sts_serial|   7|    100000|     100|0.04006464|  PASSED  
+          sts_serial|   7|    100000|     100|0.03012375|  PASSED  
+          sts_serial|   8|    100000|     100|0.18573964|  PASSED  
+          sts_serial|   8|    100000|     100|0.91426156|  PASSED  
+          sts_serial|   9|    100000|     100|0.29880487|  PASSED  
+          sts_serial|   9|    100000|     100|0.43750248|  PASSED  
+          sts_serial|  10|    100000|     100|0.77072636|  PASSED  
+          sts_serial|  10|    100000|     100|0.34234765|  PASSED  
+          sts_serial|  11|    100000|     100|0.32490125|  PASSED  
+          sts_serial|  11|    100000|     100|0.21829155|  PASSED  
+          sts_serial|  12|    100000|     100|0.79867485|  PASSED  
+          sts_serial|  12|    100000|     100|0.81525790|  PASSED  
+          sts_serial|  13|    100000|     100|0.99630296|   WEAK   
+          sts_serial|  13|    100000|     100|0.81609458|  PASSED  
+          sts_serial|  14|    100000|     100|0.68716090|  PASSED  
+          sts_serial|  14|    100000|     100|0.60196768|  PASSED  
+          sts_serial|  15|    100000|     100|0.80252519|  PASSED  
+          sts_serial|  15|    100000|     100|0.35806623|  PASSED  
+          sts_serial|  16|    100000|     100|0.70840833|  PASSED  
+          sts_serial|  16|    100000|     100|0.48466953|  PASSED  
+# The file file_input_raw was rewound 63 times
+         rgb_bitdist|   1|    100000|     100|0.47663866|  PASSED  
+# The file file_input_raw was rewound 64 times
+         rgb_bitdist|   2|    100000|     100|0.86350183|  PASSED  
+# The file file_input_raw was rewound 65 times
+         rgb_bitdist|   3|    100000|     100|0.56398469|  PASSED  
+# The file file_input_raw was rewound 67 times
+         rgb_bitdist|   4|    100000|     100|0.30240282|  PASSED  
+# The file file_input_raw was rewound 69 times
+         rgb_bitdist|   5|    100000|     100|0.76287791|  PASSED  
+# The file file_input_raw was rewound 71 times
+         rgb_bitdist|   6|    100000|     100|0.57484943|  PASSED  
+# The file file_input_raw was rewound 74 times
+         rgb_bitdist|   7|    100000|     100|0.33682798|  PASSED  
+# The file file_input_raw was rewound 77 times
+         rgb_bitdist|   8|    100000|     100|0.45428466|  PASSED  
+# The file file_input_raw was rewound 80 times
+         rgb_bitdist|   9|    100000|     100|0.98461300|  PASSED  
+# The file file_input_raw was rewound 84 times
+         rgb_bitdist|  10|    100000|     100|0.35791227|  PASSED  
+# The file file_input_raw was rewound 88 times
+         rgb_bitdist|  11|    100000|     100|0.79462132|  PASSED  
+# The file file_input_raw was rewound 93 times
+         rgb_bitdist|  12|    100000|     100|0.84728614|  PASSED  
+# The file file_input_raw was rewound 93 times
+rgb_minimum_distance|   2|     10000|    1000|0.16200906|  PASSED  
+# The file file_input_raw was rewound 94 times
+rgb_minimum_distance|   3|     10000|    1000|0.96157332|  PASSED  
+# The file file_input_raw was rewound 95 times
+rgb_minimum_distance|   4|     10000|    1000|0.91510509|  PASSED  
+# The file file_input_raw was rewound 96 times
+rgb_minimum_distance|   5|     10000|    1000|0.02686458|  PASSED  
+# The file file_input_raw was rewound 96 times
+    rgb_permutations|   2|    100000|     100|0.73791761|  PASSED  
+# The file file_input_raw was rewound 97 times
+    rgb_permutations|   3|    100000|     100|0.20225203|  PASSED  
+# The file file_input_raw was rewound 97 times
+    rgb_permutations|   4|    100000|     100|0.29081443|  PASSED  
+# The file file_input_raw was rewound 98 times
+    rgb_permutations|   5|    100000|     100|0.74167543|  PASSED  
+# The file file_input_raw was rewound 100 times
+      rgb_lagged_sum|   0|   1000000|     100|0.01200383|  PASSED  
+# The file file_input_raw was rewound 104 times
+      rgb_lagged_sum|   1|   1000000|     100|0.00000335|   WEAK   
+# The file file_input_raw was rewound 110 times
+      rgb_lagged_sum|   2|   1000000|     100|0.00119351|   WEAK   
+# The file file_input_raw was rewound 118 times
+      rgb_lagged_sum|   3|   1000000|     100|0.00660458|  PASSED  
+# The file file_input_raw was rewound 127 times
+      rgb_lagged_sum|   4|   1000000|     100|0.00659369|  PASSED  
+# The file file_input_raw was rewound 139 times
+      rgb_lagged_sum|   5|   1000000|     100|0.00001162|   WEAK   
+# The file file_input_raw was rewound 152 times
+      rgb_lagged_sum|   6|   1000000|     100|0.00515248|  PASSED  
+# The file file_input_raw was rewound 168 times
+      rgb_lagged_sum|   7|   1000000|     100|0.00000157|   WEAK   
+# The file file_input_raw was rewound 185 times
+      rgb_lagged_sum|   8|   1000000|     100|0.00000000|  FAILED  
+# The file file_input_raw was rewound 204 times
+      rgb_lagged_sum|   9|   1000000|     100|0.00000012|  FAILED  
+# The file file_input_raw was rewound 225 times
+      rgb_lagged_sum|  10|   1000000|     100|0.00005517|   WEAK   
+# The file file_input_raw was rewound 249 times
+      rgb_lagged_sum|  11|   1000000|     100|0.00000237|   WEAK   
+# The file file_input_raw was rewound 274 times
+      rgb_lagged_sum|  12|   1000000|     100|0.03192526|  PASSED  
+# The file file_input_raw was rewound 301 times
+      rgb_lagged_sum|  13|   1000000|     100|0.00023653|   WEAK   
+# The file file_input_raw was rewound 329 times
+      rgb_lagged_sum|  14|   1000000|     100|0.00074258|   WEAK   
+# The file file_input_raw was rewound 360 times
+      rgb_lagged_sum|  15|   1000000|     100|0.00000001|  FAILED  
+# The file file_input_raw was rewound 393 times
+      rgb_lagged_sum|  16|   1000000|     100|0.00246213|   WEAK   
+# The file file_input_raw was rewound 428 times
+      rgb_lagged_sum|  17|   1000000|     100|0.00000003|  FAILED  
+# The file file_input_raw was rewound 464 times
+      rgb_lagged_sum|  18|   1000000|     100|0.00054511|   WEAK   
+# The file file_input_raw was rewound 503 times
+      rgb_lagged_sum|  19|   1000000|     100|0.00631197|  PASSED  
+# The file file_input_raw was rewound 543 times
+      rgb_lagged_sum|  20|   1000000|     100|0.00004453|   WEAK   
+# The file file_input_raw was rewound 586 times
+      rgb_lagged_sum|  21|   1000000|     100|0.00000000|  FAILED  
+# The file file_input_raw was rewound 630 times
+      rgb_lagged_sum|  22|   1000000|     100|0.02460868|  PASSED  
+# The file file_input_raw was rewound 676 times
+      rgb_lagged_sum|  23|   1000000|     100|0.00000092|  FAILED  
+# The file file_input_raw was rewound 724 times
+      rgb_lagged_sum|  24|   1000000|     100|0.00301037|   WEAK   
+# The file file_input_raw was rewound 775 times
+      rgb_lagged_sum|  25|   1000000|     100|0.00033161|   WEAK   
+# The file file_input_raw was rewound 827 times
+      rgb_lagged_sum|  26|   1000000|     100|0.00000092|  FAILED  

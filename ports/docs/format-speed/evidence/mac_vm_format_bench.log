@@ -1,0 +1,17 @@
+# vc_format_bench, Linux VM on Apple Silicon (aarch64, 4 vCPU), EncryptionThreadPool capped at 2 workers like phone builds (-DTC_ANDROID on that file only).
+# old = test_before 285d82e6, new = PR 106 fill (d2ec743a + bench fix). 512 MiB, best of 3, fill = full - quick. Writes land in page cache.
+Linux 6.8.0-149-generic aarch64
+## old
+AES                         512 MiB  quick 0.03s  full 1.30s  fill 1.27s = 404 MiB/s
+Twofish                     512 MiB  quick 0.03s  full 2.16s  fill 2.13s = 240 MiB/s
+## new
+AES                         512 MiB  quick 0.03s  full 0.29s  fill 0.26s = 2000 MiB/s
+Twofish                     512 MiB  quick 0.04s  full 1.15s  fill 1.11s = 460 MiB/s
+## old
+Serpent                     512 MiB  quick 0.03s  full 3.21s  fill 3.18s = 161 MiB/s
+Serpent(AES)                512 MiB  quick 0.04s  full 3.35s  fill 3.31s = 155 MiB/s
+AES(Twofish(Serpent))       512 MiB  quick 0.04s  full 4.27s  fill 4.24s = 121 MiB/s
+## new
+Serpent                     512 MiB  quick 0.04s  full 2.23s  fill 2.19s = 234 MiB/s
+Serpent(AES)                512 MiB  quick 0.04s  full 2.30s  fill 2.26s = 227 MiB/s
+AES(Twofish(Serpent))       512 MiB  quick 0.04s  full 3.24s  fill 3.20s = 160 MiB/s
