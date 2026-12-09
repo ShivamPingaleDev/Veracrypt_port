@@ -19,6 +19,7 @@
 /* Before VeraCrypt headers: SharedPtr.h #defines shared_ptr. */
 #include <condition_variable>
 #include <future>
+#include <thread>
 
 #include "Volume/Volume.h"
 #include "Volume/Keyfile.h"
@@ -2465,6 +2466,72 @@ static int BuildHeader (
  * lives only in this call and is wiped with the cipher objects. */
 static const size_t kFillChunk = 4u * 1024u * 1024u;
 
+/* Experimental: during the full-format fill only, encrypt each chunk on
+ * every online core (up to kFillMaxThreads) instead of the pool's two phone
+ * workers. Serpent, Twofish and cascades are CPU-bound there; AES is already
+ * limited by storage. The pool keeps its two workers for normal use, so this
+ * costs battery and heat only while a full format runs. */
+static const size_t kFillMaxThreads = 8;
+
+static size_t format_fill_threads (void)
+{
+	const char *env = getenv ("VC_FORMAT_FILL_THREADS"); /* bench/test override */
+	long n = env && env[0] ? strtol (env, nullptr, 10) : sysconf (_SC_NPROCESSORS_ONLN);
+	if (n < 1)
+		n = 1;
+	if ((size_t) n > kFillMaxThreads)
+		n = (long) kFillMaxThreads;
+	return (size_t) n;
+}
+
+/* Same bytes as ea->EncryptSectors: XTS data units are independent, so a
+ * chunk split at unit boundaries encrypts identically. */
+static bool encrypt_units_parallel (const EncryptionMode &mode, uint8 *buf, uint64 firstUnit,
+	uint64 units, size_t unitSize, size_t threads)
+{
+	if (threads <= 1 || units < threads * 64)
+	{
+		mode.EncryptSectorsCurrentThread (buf, firstUnit, units, unitSize);
+		return true;
+	}
+	std::atomic <bool> failed {false};
+	auto work = [&mode, &failed, buf, firstUnit, unitSize] (uint64 from, uint64 count)
+	{
+		try
+		{
+			mode.EncryptSectorsCurrentThread (buf + from * unitSize, firstUnit + from, count, unitSize);
+		}
+		catch (...)
+		{
+			failed.store (true);
+		}
+	};
+	std::vector <std::thread> pool;
+	const uint64 per = units / threads, extra = units % threads;
+	uint64 at = 0;
+	for (size_t t = 0; t < threads; ++t)
+	{
+		const uint64 count = per + (t < extra ? 1 : 0);
+		if (t + 1 == threads)
+			work (at, count);
+		else
+		{
+			try
+			{
+				pool.emplace_back (work, at, count);
+			}
+			catch (...)
+			{
+				work (at, count); /* no thread: do it here */
+			}
+		}
+		at += count;
+	}
+	for (std::thread &th : pool)
+		th.join ();
+	return !failed.load ();
+}
+
 static int format_fill_data_area (VcVolume *volume, uint64_t dataBytes, uint64_t skipStart, uint64_t skipEnd)
 {
 	if (!volume || !volume->volume || dataBytes == 0)
@@ -2498,6 +2565,7 @@ static int format_fill_data_area (VcVolume *volume, uint64_t dataBytes, uint64_t
 
 	/* bufs outlive pending, so an early return still joins the write
 	 * before its buffer is freed. */
+	const size_t fillThreads = format_fill_threads ();
 	SecureBuffer buf0 (kFillChunk), buf1 (kFillChunk);
 	SecureBuffer *bufs[2] = { &buf0, &buf1 };
 	std::future <void> pending;
@@ -2531,7 +2599,8 @@ static int format_fill_data_area (VcVolume *volume, uint64_t dataBytes, uint64_t
 			const uint64_t hostOffset = dataOffset + pos;
 			uint8 *buf = bufs[which]->Ptr ();
 			memset (buf, 0, len);
-			ea->EncryptSectors (buf, hostOffset / unit, len / unit, unit);
+			if (!encrypt_units_parallel (*ea->GetMode (), buf, hostOffset / unit, len / unit, unit, fillThreads))
+				return VC_ERR_IO;
 			if (pending.valid ())
 				pending.get ();
 			pending = std::async (std::launch::async, [file, buf, len, hostOffset] ()
