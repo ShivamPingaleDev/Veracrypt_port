@@ -325,17 +325,20 @@ int vc_generate_password (char *out, size_t out_size, int length)
 		out[i] = kAlphabet[r % (uint32_t) alpha_len];
 	}
 
+	// One character from each class goes in its own slot (0..3); the shuffle
+	// below moves them to random places. Picking a random slot per class let
+	// two classes land on the same slot, so about 1 in 14 passwords of 16
+	// characters lacked a class.
 	static const char kClasses[4][9] = { "ABCDEFGH", "abcdefgh", "23456789", "!@#$%^&*" };
 	for (int c = 0; c < 4 && c < length; ++c)
 	{
 		uint32_t pick = 0;
-		uint32_t pos = 0;
-		if (random_u32 (&pick) != 0 || random_u32 (&pos) != 0)
+		if (random_u32 (&pick) != 0)
 		{
 			vc_secure_wipe (out, out_size);
 			return VC_ERR_IO;
 		}
-		out[pos % (uint32_t) length] = kClasses[c][pick % 8];
+		out[c] = kClasses[c][pick % 8];
 	}
 
 	for (int i = length - 1; i > 0; --i)

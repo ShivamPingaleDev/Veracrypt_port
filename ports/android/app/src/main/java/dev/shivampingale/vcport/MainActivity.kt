@@ -986,8 +986,11 @@ class MainActivity : AppCompatActivity() {
                         ShareHelper.persistRead(this@MainActivity, uri)
                         if (copyFileToUri(File(srcPath), uri)) {
                             incoming = null
+                            val dropped = dropSlotsSavingTo(uri)
+                            val note = if (dropped.isEmpty()) "" else
+                                " Closed ${dropped.joinToString()} without saving, because the new volume replaced that file."
                             wipeCreateSecrets(
-                                "Saved $savedName. Session cleared. Choose a volume, then Open."
+                                "Saved $savedName.$note Session cleared. Choose a volume, then Open."
                             )
                         } else {
                             status = "Created in app cache, but could not save a copy."
@@ -1534,6 +1537,10 @@ class MainActivity : AppCompatActivity() {
                                     dirPath = v.dirPath
                                     entries = v.entries
                                     listTruncated = v.truncated
+                                    selectedNames = emptySet()
+                                    // Header tools and Volume properties follow the
+                                    // slot on screen, not the last volume opened (#68).
+                                    aimAtMount(v)
                                 },
                                 onDismountMount = { dismountMountedAt(it) },
                                 onOpenAnother = { showOpenAnother = true },
@@ -1909,12 +1916,9 @@ class MainActivity : AppCompatActivity() {
         PanicBus.unregister(panicTarget)
         // The next activity instance cannot see these handles. Close them now so
         // keys do not stay in RAM with no UI left to dismount them (Files-app
-        // sharing on, or a file picker open across a rotation). While busy, a
-        // worker thread may still hold a handle; the per-volume lock and
-        // vc_close_all (PR #88) make closing safe there too.
-        if (!busyState.value &&
-            (mountedVolumesState.value.isNotEmpty() || NativeBridge.isOpen(handleState.value))
-        ) {
+        // sharing on, a file picker open across a rotation, or a task still
+        // running). vc_close_all cancels a running copy before closing.
+        if (mountedVolumesState.value.isNotEmpty() || NativeBridge.isOpen(handleState.value)) {
             transferQueue.requestCancel()
             hideFromFilesApp()
             closeAllForPanic()
@@ -1987,6 +1991,13 @@ class MainActivity : AppCompatActivity() {
         val hadSource: Boolean,
         val label: String
     )
+
+    /** Point the container globals (header tools, save, share) at [vol]. */
+    private fun aimAtMount(vol: MountedVolume) {
+        pathState.value = vol.path
+        containerUriState.value = mountSourceUri(vol)
+        containerLabelState.value = vol.label
+    }
 
     private fun mountSourceUri(vol: MountedVolume): Uri? {
         val key = vol.uriKey
@@ -2124,6 +2135,7 @@ class MainActivity : AppCompatActivity() {
         }
         activeMountIndexState.intValue = next
         val v = list[next]
+        aimAtMount(v)
         handleState.value = v.handle
         dirPathState.value = v.dirPath
         entriesState.value = v.entries
@@ -2217,6 +2229,27 @@ class MainActivity : AppCompatActivity() {
             "Save cancelled. The unsaved volume was removed from app cache. Nothing is selected — choose a container or create again."
     }
 
+    /**
+     * Create just saved over [uri]. A slot still mounted from that document
+     * would later save its old cache over the new volume (#79), so close it
+     * without write-back and wipe its cache. Unsaved entries for that
+     * document go too. Returns the closed slots' labels.
+     */
+    private fun dropSlotsSavingTo(uri: Uri): List<String> {
+        val key = uri.toString()
+        val victims = mountedVolumesState.value.filter { it.uriKey == key }
+        for (v in victims) {
+            if (NativeBridge.isOpen(v.handle)) NativeBridge.closeVolume(v.handle)
+            releaseMountedResources(v)
+            if (nativePathIsInternal(v.path)) Hardening.wipeFile(File(v.path))
+            containerFingerprints.remove(v.path)
+            lastSaveBack.remove(v.path)
+            finishDismountAt(-1, v, MountSaveOutcome(saved = false, hadSource = false, label = v.label))
+        }
+        unsavedContainersState.value.filter { it.uriKey == key }.forEach { forgetUnsaved(it) }
+        return victims.map { it.label }
+    }
+
     private fun wipeCreateSecrets(statusMessage: String = "") {
         val keys = keyfileUrisState.value + hiddenKeyfileUrisState.value
         keys.forEach { uri ->
@@ -2226,7 +2259,9 @@ class MainActivity : AppCompatActivity() {
         }
         Hardening.wipeDir(File(cacheDir, "keyfiles"))
         val cachePath = pendingCreatedPathState.value.ifEmpty { pathState.value }
-        if (cachePath.isNotEmpty() && nativePathIsInternal(cachePath)) {
+        // Never wipe a cache a mounted slot still uses (#67 on Android).
+        val inUse = mountedVolumesState.value.any { File(it.path).absolutePath == File(cachePath).absolutePath }
+        if (cachePath.isNotEmpty() && !inUse && nativePathIsInternal(cachePath)) {
             Hardening.wipeFile(File(cachePath))
         }
         completeSessionReset(statusMessage)
@@ -2365,6 +2400,10 @@ class MainActivity : AppCompatActivity() {
      * cancels a running copy once the per-volume lock lands in native code.
      */
     private fun closeAllForPanic() {
+        // Cancel every running copy/wipe and close every live native volume at
+        // once, including any handle this activity no longer lists. Then drop
+        // our own bookkeeping; vc_close on an already-closed handle is a no-op.
+        NativeBridge.closeAllVolumes()
         closeMountedVolume()
     }
 
@@ -2484,7 +2523,7 @@ class MainActivity : AppCompatActivity() {
         val name = uniqueDestName(display, usedNames)
         var cache: File? = null
         return try {
-            val outFile = copyUriForNativeImport(uri, name, "Copying $name into volume")
+            val outFile = copyUriForNativeImport(uri, name, "Copying $name into volume")?.file
                 ?: return "Could not read $display. Pick it again from Files."
             cache = outFile
             val rc = NativeBridge.importFile(handle, "/", outFile.absolutePath, name)
@@ -2518,22 +2557,40 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * A phone file copied into cache for native import. [complete] is true only
+     * when the provider reported a size and exactly that many bytes were read,
+     * so the original may be deleted after a Move (#83).
+     */
+    private class ImportCopy(val file: File, val complete: Boolean)
+
     /** Native File::Open cannot reopen a SAF `/proc/self/fd/N` path. Copy first. */
-    private fun copyUriForNativeImport(uri: Uri, name: String, phase: String): File? {
+    private fun copyUriForNativeImport(uri: Uri, name: String, phase: String): ImportCopy? {
         val input = KeyfileIo.openReadable(this, uri) ?: return null
         val outFile = File(cacheDir, "from-device-${System.nanoTime()}-${ShareHelper.safeName(name)}")
+        val expected = uriLength(uri)
         return try {
             input.use { src ->
                 outFile.outputStream().use { dest ->
-                    copyStreamProgress(src, dest, uriLength(uri), phase)
+                    copyStreamProgress(src, dest, expected, phase)
+                    dest.fd.sync()
                 }
             }
-            if (outFile.isFile) outFile else {
-                outFile.delete()
-                null
+            when {
+                !outFile.isFile -> {
+                    outFile.delete()
+                    null
+                }
+                // A short (or long) read is not the file. Same rule as the
+                // container copy in copyToCache: never import a partial copy.
+                expected > 0L && outFile.length() != expected -> {
+                    KeyfileIo.wipe(outFile)
+                    null
+                }
+                else -> ImportCopy(outFile, complete = expected > 0L)
             }
         } catch (_: Exception) {
-            outFile.delete()
+            KeyfileIo.wipe(outFile)
             null
         }
     }
@@ -3810,6 +3867,10 @@ class MainActivity : AppCompatActivity() {
             var copied = 0
             var moved = 0
             var lastError: String? = null
+            // Originals a Move may delete: read in full and imported. They are
+            // deleted only after the container is saved back (#71, #83).
+            val deletable = mutableListOf<Uri>()
+            var unverified = 0
             val destDir = if (dirPath.isEmpty()) "/" else dirPath
             for ((index, uri) in uris.withIndex()) {
                 if (!transferQueue.claim(index)) {
@@ -3822,19 +3883,21 @@ class MainActivity : AppCompatActivity() {
                 try {
                     val display = ShareHelper.displayName(this, uri) ?: "file"
                     val name = uniqueDestName(display, used)
-                    val outFile = copyUriForNativeImport(uri, name, "Reading $name")
-                    if (outFile == null) {
-                        failed = "Could not read $display. Pick it again from Files."
+                    val copy = copyUriForNativeImport(uri, name, "Reading $name")
+                    if (copy == null) {
+                        failed = "Could not read all of $display. Nothing was imported; the original is untouched."
                         lastError = failed
                     } else {
-                        cache = outFile
-                        val rc = NativeBridge.importFile(handle, destDir, outFile.absolutePath, name)
+                        cache = copy.file
+                        val rc = NativeBridge.importFile(handle, destDir, copy.file.absolutePath, name)
                         if (rc != 0) {
                             failed = importErrorMessage(name, rc, handle)
                             lastError = failed
                         } else {
                             copied++
-                            if (move && tryDeleteDocument(uri)) moved++
+                            if (move) {
+                                if (copy.complete) deletable += uri else unverified++
+                            }
                         }
                     }
                 } catch (_: Exception) {
@@ -3847,6 +3910,9 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             val saveWarning = if (copied > 0) autoSaveSaveWarning(setOf(handle)) else null
+            if (saveWarning == null) {
+                for (uri in deletable) if (tryDeleteDocument(uri)) moved++
+            }
             val cancelled = transferQueue.cancelRequested && copied < uris.size && lastError == null
             runOnUiThread {
                 clearTransferQueue()
@@ -3855,6 +3921,10 @@ class MainActivity : AppCompatActivity() {
                         cancelled && copied == 0 -> "Queue cancelled."
                         cancelled -> "Copied $copied of ${uris.size} file(s). Queue cancelled."
                         lastError != null && copied == 0 -> lastError
+                        move && saveWarning != null && copied > 0 ->
+                            "Copied $copied file(s) into the volume. The originals were kept because the container was not saved."
+                        move && unverified > 0 && moved < copied ->
+                            "Copied $copied file(s) into the volume. Kept $unverified original(s) whose size Files did not report, so the copy could not be checked; remove them in Files if you meant a move."
                         move && moved < copied ->
                             "Copied $copied file(s) into the volume. Could not delete the original; remove them in Files if you meant a move."
                         move && copied == uris.size ->

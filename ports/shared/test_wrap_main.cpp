@@ -107,6 +107,16 @@ static void test_password_generator (void)
 	expect (has_any (a, "ABCDEFGH") && has_any (a, "abcdefgh")
 		&& has_any (a, "23456789") && has_any (a, "!@#$%^&*"),
 		"16-char password includes all four classes");
+	int missing = 0;
+	for (int k = 0; k < 2000; ++k)
+	{
+		char c[20];
+		if (vc_generate_password (c, sizeof (c), 16) != 16
+			|| !(has_any (c, "ABCDEFGH") && has_any (c, "abcdefgh")
+				&& has_any (c, "23456789") && has_any (c, "!@#$%^&*")))
+			++missing;
+	}
+	expect (missing == 0, "2000 16-char passwords all include all four classes");
 	expect (strchr (a, '0') == NULL && strchr (a, 'O') == NULL
 		&& strchr (a, 'l') == NULL && strchr (a, '1') == NULL,
 		"ambiguous 0/O/l/1 omitted from generator");

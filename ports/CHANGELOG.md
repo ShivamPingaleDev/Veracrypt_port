@@ -2,6 +2,17 @@
 
 Release notes by version. The git commit list from Veracrypt_port is in [HISTORY.md](HISTORY.md).
 
+## 0.3.17
+
+Alpha. Same `applicationId` as 0.3.16; this install replaces the old one. Not 1.0, not a store build.
+
+- Android: a phone file is imported only when the bytes read match the size Files reported, and Move deletes originals only after that check and after the container is saved back (#83, #71).
+- After Create saves over a document, any slot still mounted from it is closed without write-back, so the old container can't overwrite the new one (#79). Create's wipe never touches a cache a mounted slot uses (#67).
+- Switching slots points the container path, URI and label at that slot, so header tools change the container on screen (#68).
+- FAT/exFAT lookups prefer an exact name match and refuse to guess between case twins or long names cut to the same prefix (#73).
+- Panic closes every volume through the native close-all, cancelling a running copy or wipe first, on both phones.
+- GitHub Release ships `VCPort-0.3.17.apk` (production build), `VCPort-0.3.17-debug.apk`, and `VCPort-0.3.17-unsigned-preview.ipa`. APKs stay debug-signed previews until you set a release keystore.
+
 ## 0.3.16
 
 Alpha. Same `applicationId` as 0.3.15; this install replaces the old one. Not 1.0, not a store build.

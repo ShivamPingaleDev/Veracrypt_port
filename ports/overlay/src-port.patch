@@ -50,6 +50,145 @@ index d82ea54..5bf44ae 100644
  
 -#endif
 +#endif // TC_HEADER_Common_EMVToken
+diff --git a/src/Common/Pkcs5.c b/ports/overlay/src/Common/Pkcs5.c
+index e1f675f..4d4278d 100644
+--- a/src/Common/Pkcs5.c
++++ b/ports/overlay/src/Common/Pkcs5.c
+@@ -192,7 +192,7 @@ static void derive_u_sha256 (const unsigned char *salt, int salt_len, uint32 ite
+ 	{
+ #ifndef TC_WINDOWS_BOOT
+ 		// CANCELLATION CHECK: Check every 1024 iterations
+-		if (pAbortKeyDerivation && (c & 1023) == 0 && *pAbortKeyDerivation == 1)
++		if (pAbortKeyDerivation && (c & 1023) == 0 && __atomic_load_n (pAbortKeyDerivation, __ATOMIC_ACQUIRE) == 1)
+ 			return; // Abort derivation
+ #endif
+ 		hmac_sha256_internal (k, SHA256_DIGESTSIZE, hmac);
+@@ -280,7 +280,7 @@ void derive_key_sha256 (const unsigned char *pwd, int pwd_len, const unsigned ch
+ #ifndef TC_WINDOWS_BOOT
+ 		derive_u_sha256 (salt, salt_len, iterations, b, &hmac, pAbortKeyDerivation);
+ 		// Check if the derivation was aborted
+-		if (pAbortKeyDerivation && *pAbortKeyDerivation == 1)
++		if (pAbortKeyDerivation && __atomic_load_n (pAbortKeyDerivation, __ATOMIC_ACQUIRE) == 1)
+ 			goto cancelled;
+ #else
+ 		derive_u_sha256 (salt, salt_len, iterations, b, &hmac);
+@@ -293,7 +293,7 @@ void derive_key_sha256 (const unsigned char *pwd, int pwd_len, const unsigned ch
+ #ifndef TC_WINDOWS_BOOT
+ 	derive_u_sha256 (salt, salt_len, iterations, b, &hmac, pAbortKeyDerivation);
+ 	// Check if the derivation was aborted (in case of only one block)
+-	if (pAbortKeyDerivation && *pAbortKeyDerivation == 1)
++	if (pAbortKeyDerivation && __atomic_load_n (pAbortKeyDerivation, __ATOMIC_ACQUIRE) == 1)
+ 		goto cancelled;
+ #else
+ 	derive_u_sha256 (salt, salt_len, iterations, b, &hmac);
+@@ -443,7 +443,7 @@ static void derive_u_sha512 (const unsigned char *salt, int salt_len, uint32 ite
+ 	for (c = 1; c < iterations; c++)
+ 	{
+ 		// CANCELLATION CHECK: Check every 1024 iterations
+-		if (pAbortKeyDerivation && (c & 1023) == 0 && *pAbortKeyDerivation == 1)
++		if (pAbortKeyDerivation && (c & 1023) == 0 && __atomic_load_n (pAbortKeyDerivation, __ATOMIC_ACQUIRE) == 1)
+ 			return; // Abort derivation
+ 		hmac_sha512_internal (k, SHA512_DIGESTSIZE, hmac);
+ 		for (i = 0; i < SHA512_DIGESTSIZE; i++)
+@@ -523,7 +523,7 @@ void derive_key_sha512 (const unsigned char *pwd, int pwd_len, const unsigned ch
+ 	{
+ 		derive_u_sha512 (salt, salt_len, iterations, b, &hmac, pAbortKeyDerivation);
+ 		// Check if the derivation was aborted
+-		if (pAbortKeyDerivation && *pAbortKeyDerivation == 1)
++		if (pAbortKeyDerivation && __atomic_load_n (pAbortKeyDerivation, __ATOMIC_ACQUIRE) == 1)
+ 			goto cancelled;
+ 		memcpy (dk, hmac.u, SHA512_DIGESTSIZE);
+ 		dk += SHA512_DIGESTSIZE;
+@@ -532,7 +532,7 @@ void derive_key_sha512 (const unsigned char *pwd, int pwd_len, const unsigned ch
+ 	/* last block */
+ 	derive_u_sha512 (salt, salt_len, iterations, b, &hmac, pAbortKeyDerivation);
+ 	// Check if the derivation was aborted (in case of only one block)
+-	if (pAbortKeyDerivation && *pAbortKeyDerivation == 1)
++	if (pAbortKeyDerivation && __atomic_load_n (pAbortKeyDerivation, __ATOMIC_ACQUIRE) == 1)
+ 		goto cancelled;
+ 	memcpy (dk, hmac.u, r);
+ 
+@@ -693,7 +693,7 @@ static void derive_u_blake2s (const unsigned char *salt, int salt_len, uint32 it
+ 	{
+ #ifndef TC_WINDOWS_BOOT
+ 		// CANCELLATION CHECK: Check every 1024 iterations
+-		if (pAbortKeyDerivation && (c & 1023) == 0 && *pAbortKeyDerivation)
++		if (pAbortKeyDerivation && (c & 1023) == 0 && __atomic_load_n (pAbortKeyDerivation, __ATOMIC_ACQUIRE))
+ 			return; // Abort derivation
+ #endif
+ 		hmac_blake2s_internal (k, BLAKE2S_DIGESTSIZE, hmac);
+@@ -775,7 +775,7 @@ void derive_key_blake2s (const unsigned char *pwd, int pwd_len, const unsigned c
+ #ifndef TC_WINDOWS_BOOT
+ 		derive_u_blake2s (salt, salt_len, iterations, b, &hmac, pAbortKeyDerivation);
+ 		// Check if the derivation was aborted
+-		if (pAbortKeyDerivation && *pAbortKeyDerivation)
++		if (pAbortKeyDerivation && __atomic_load_n (pAbortKeyDerivation, __ATOMIC_ACQUIRE))
+ 			goto cancelled;
+ #else
+ 		derive_u_blake2s (salt, salt_len, iterations, b, &hmac);
+@@ -788,7 +788,7 @@ void derive_key_blake2s (const unsigned char *pwd, int pwd_len, const unsigned c
+ #ifndef TC_WINDOWS_BOOT
+ 	derive_u_blake2s (salt, salt_len, iterations, b, &hmac, pAbortKeyDerivation);
+ 	// Check if the derivation was aborted (in case of only one block)
+-	if (pAbortKeyDerivation && *pAbortKeyDerivation)
++	if (pAbortKeyDerivation && __atomic_load_n (pAbortKeyDerivation, __ATOMIC_ACQUIRE))
+ 		goto cancelled;
+ #else
+ 	derive_u_blake2s (salt, salt_len, iterations, b, &hmac);
+@@ -921,7 +921,7 @@ static void derive_u_whirlpool (const unsigned char *salt, int salt_len, uint32
+ 	for (c = 1; c < iterations; c++)
+ 	{
+ 		// CANCELLATION CHECK: Check every 1024 iterations
+-		if (pAbortKeyDerivation && (c & 1023) == 0 && *pAbortKeyDerivation)
++		if (pAbortKeyDerivation && (c & 1023) == 0 && __atomic_load_n (pAbortKeyDerivation, __ATOMIC_ACQUIRE))
+ 			return; // Abort derivation
+ 		hmac_whirlpool_internal (k, WHIRLPOOL_DIGESTSIZE, hmac);
+ 		for (i = 0; i < WHIRLPOOL_DIGESTSIZE; i++)
+@@ -993,7 +993,7 @@ void derive_key_whirlpool (const unsigned char *pwd, int pwd_len, const unsigned
+ 	{
+ 		derive_u_whirlpool (salt, salt_len, iterations, b, &hmac, pAbortKeyDerivation);
+ 		// Check if the derivation was aborted
+-		if (pAbortKeyDerivation && *pAbortKeyDerivation)
++		if (pAbortKeyDerivation && __atomic_load_n (pAbortKeyDerivation, __ATOMIC_ACQUIRE))
+ 			goto cancelled;
+ 		memcpy (dk, hmac.u, WHIRLPOOL_DIGESTSIZE);
+ 		dk += WHIRLPOOL_DIGESTSIZE;
+@@ -1002,7 +1002,7 @@ void derive_key_whirlpool (const unsigned char *pwd, int pwd_len, const unsigned
+ 	/* last block */
+ 	derive_u_whirlpool (salt, salt_len, iterations, b, &hmac, pAbortKeyDerivation);
+ 	// Check if the derivation was aborted (in case of only one block)
+-	if (pAbortKeyDerivation && *pAbortKeyDerivation)
++	if (pAbortKeyDerivation && __atomic_load_n (pAbortKeyDerivation, __ATOMIC_ACQUIRE))
+ 		goto cancelled;
+ 	memcpy (dk, hmac.u, r);
+ cancelled:
+@@ -1124,7 +1124,7 @@ static void derive_u_streebog (const unsigned char *salt, int salt_len, uint32 i
+ 	for (c = 1; c < iterations; c++)
+ 	{
+ 		// CANCELLATION CHECK: Check every 1024 iterations
+-		if (pAbortKeyDerivation && (c & 1023) == 0 && *pAbortKeyDerivation)
++		if (pAbortKeyDerivation && (c & 1023) == 0 && __atomic_load_n (pAbortKeyDerivation, __ATOMIC_ACQUIRE))
+ 			return; // Abort derivation
+ 		hmac_streebog_internal (k, STREEBOG_DIGESTSIZE, hmac);
+ 		for (i = 0; i < STREEBOG_DIGESTSIZE; i++)
+@@ -1196,7 +1196,7 @@ void derive_key_streebog (const unsigned char *pwd, int pwd_len, const unsigned
+ 	{
+ 		derive_u_streebog (salt, salt_len, iterations, b, &hmac, pAbortKeyDerivation);
+ 		// Check if the derivation was aborted
+-		if (pAbortKeyDerivation && *pAbortKeyDerivation)
++		if (pAbortKeyDerivation && __atomic_load_n (pAbortKeyDerivation, __ATOMIC_ACQUIRE))
+ 			goto cancelled;
+ 		memcpy (dk, hmac.u, STREEBOG_DIGESTSIZE);
+ 		dk += STREEBOG_DIGESTSIZE;
+@@ -1205,7 +1205,7 @@ void derive_key_streebog (const unsigned char *pwd, int pwd_len, const unsigned
+ 	/* last block */
+ 	derive_u_streebog (salt, salt_len, iterations, b, &hmac, pAbortKeyDerivation);
+ 	// Check if the derivation was aborted (in case of only one block)
+-	if (pAbortKeyDerivation && *pAbortKeyDerivation)
++	if (pAbortKeyDerivation && __atomic_load_n (pAbortKeyDerivation, __ATOMIC_ACQUIRE))
+ 		goto cancelled;
+ 	memcpy (dk, hmac.u, r);
+ cancelled:
 diff --git a/src/Common/SecurityToken.h b/ports/overlay/src/Common/SecurityToken.h
 index 452981f..0301e42 100644
 --- a/src/Common/SecurityToken.h
@@ -420,6 +559,45 @@ index 17fce78..0fe8946 100644
 -}
 \ No newline at end of file
 +}
+diff --git a/src/Crypto/Argon2/src/opt_avx2.c b/ports/overlay/src/Crypto/Argon2/src/opt_avx2.c
+index 81d0569..a267522 100644
+--- a/src/Crypto/Argon2/src/opt_avx2.c
++++ b/ports/overlay/src/Crypto/Argon2/src/opt_avx2.c
+@@ -152,7 +152,7 @@ int fill_segment_avx2(const argon2_instance_t *instance,
+          ++i, ++curr_offset, ++prev_offset) {
+         // Check every 64 blocks. This is a good balance for responsiveness.
+         if ((i & 63) == 0 && instance->context_ptr->pAbortKeyDerivation &&
+-            *instance->context_ptr->pAbortKeyDerivation)
++            __atomic_load_n (instance->context_ptr->pAbortKeyDerivation, __ATOMIC_ACQUIRE))
+         {
+             return ARGON2_OPERATION_CANCELLED; // Return cancellation code
+         }
+diff --git a/src/Crypto/Argon2/src/opt_sse2.c b/ports/overlay/src/Crypto/Argon2/src/opt_sse2.c
+index d401954..361f567 100644
+--- a/src/Crypto/Argon2/src/opt_sse2.c
++++ b/ports/overlay/src/Crypto/Argon2/src/opt_sse2.c
+@@ -153,7 +153,7 @@ int fill_segment_sse2(const argon2_instance_t *instance,
+ 
+         // Check every 64 blocks. This is a good balance for responsiveness.
+         if ((i & 63) == 0 && instance->context_ptr->pAbortKeyDerivation &&
+-            *instance->context_ptr->pAbortKeyDerivation)
++            __atomic_load_n (instance->context_ptr->pAbortKeyDerivation, __ATOMIC_ACQUIRE))
+         {
+             return ARGON2_OPERATION_CANCELLED; // Return cancellation code
+         }
+diff --git a/src/Crypto/Argon2/src/ref.c b/ports/overlay/src/Crypto/Argon2/src/ref.c
+index 3043f15..e81caee 100644
+--- a/src/Crypto/Argon2/src/ref.c
++++ b/ports/overlay/src/Crypto/Argon2/src/ref.c
+@@ -146,7 +146,7 @@ int fill_segment_ref(const argon2_instance_t *instance,
+     for (i = starting_index; i < instance->segment_length;
+          ++i, ++curr_offset, ++prev_offset) {
+         if ((i & 63) == 0 && instance->context_ptr->pAbortKeyDerivation &&
+-            *instance->context_ptr->pAbortKeyDerivation)
++            __atomic_load_n (instance->context_ptr->pAbortKeyDerivation, __ATOMIC_ACQUIRE))
+         {
+             return ARGON2_OPERATION_CANCELLED; // Return cancellation code
+         }
 diff --git a/src/Platform/Unix/File.cpp b/ports/overlay/src/Platform/Unix/File.cpp
 index 98108af..5a382bc 100644
 --- a/src/Platform/Unix/File.cpp
@@ -764,3 +942,34 @@ index a7f4a4c..d9faef8 100644
  					break;
  
  				try
+diff --git a/src/Volume/VolumeHeader.cpp b/ports/overlay/src/Volume/VolumeHeader.cpp
+index a690057..bfb7047 100644
+--- a/src/Volume/VolumeHeader.cpp
++++ b/ports/overlay/src/Volume/VolumeHeader.cpp
+@@ -147,7 +147,7 @@ namespace VeraCrypt
+ 							if (keyDerivationWorkItem->ItemException.get())
+ 							{
+ 								// KDF exceptions are fatal setup/runtime errors; candidate failures are reported via Result.
+-								abortKeyDerivation = 1;
++								__atomic_store_n (&abortKeyDerivation, 1, __ATOMIC_RELEASE);
+ 								DrainKeyDerivationWorkItems (noOutstandingWorkItemEvent, enqueuedWorkItemCount, workItemsDrained);
+ 								keyDerivationWorkItem->ItemException->Throw();
+ 							}
+@@ -157,7 +157,7 @@ namespace VeraCrypt
+ 
+ 							if (DecryptWithHeaderKey (encryptedData, keyDerivationWorkItem->Kdf, keyDerivationWorkItem->DerivedKey, encryptionAlgorithms, encryptionModes))
+ 							{
+-								abortKeyDerivation = 1;
++								__atomic_store_n (&abortKeyDerivation, 1, __ATOMIC_RELEASE);
+ 								DrainKeyDerivationWorkItems (noOutstandingWorkItemEvent, enqueuedWorkItemCount, workItemsDrained);
+ 								return true;
+ 							}
+@@ -170,7 +170,7 @@ namespace VeraCrypt
+ 			}
+ 			catch (...)
+ 			{
+-				abortKeyDerivation = 1;
++				__atomic_store_n (&abortKeyDerivation, 1, __ATOMIC_RELEASE);
+ 				DrainKeyDerivationWorkItems (noOutstandingWorkItemEvent, enqueuedWorkItemCount, workItemsDrained);
+ 				throw;
+ 			}

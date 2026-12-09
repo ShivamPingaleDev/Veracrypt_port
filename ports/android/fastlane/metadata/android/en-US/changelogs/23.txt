@@ -1,0 +1,1 @@
+VC Port 0.3.17 alpha: safer Move and save-back (size-checked imports, originals deleted only after save), slot switching and Create fixes, FAT/exFAT case-twin safety, panic closes every volume on both phones. Crypto workers still start only when a volume opens. GitHub APKs stay debug-signed previews. Not unbreakable.
