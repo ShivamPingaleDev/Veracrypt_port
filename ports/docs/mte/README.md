@@ -39,6 +39,7 @@ and history are in [../MEMORY-TAGGING.md](../MEMORY-TAGGING.md).
 | Mode | sync in release too (attack surface: passwords, keys, untrusted volume data) | sync (Apple only has sync); soft mode until Apple supports hard mode for third-party apps |
 | App checks what was applied | `vc_memtag_status` reads `HWCAP2_MTE` and `PR_GET_TAGGED_ADDR_CTRL`; Tools > Memory tagging status | No Apple API; the button says so and reports only what the build asked for |
 | Device test | `MemtagStatusTest` (in the UI walk): MTE phone must report sync; cross-checks `/proc/cpuinfo` | `AppInterfaceSessionTests` checks the line never claims tagging is on |
+| Software simulation | CI job `mte-qemu` (`run_mte_qemu.sh`): native core under QEMU MTE emulation with glibc heap tagging, sync. A planted use-after-free and overflow must be caught first (`vc_memtag_canary`), then the real tests run tagged. Heap only | Same native core (shared code); no iOS-specific simulation |
 | Stack tagging | `memtag` build type (`assembleFossMemtag`), arm64 only, never published; CI checks it has tagging instructions and still has ARMv8 AES/SHA | Not available to apps |
 | Shipped-APK check | `ports/scripts/check-memtag.sh`: manifest values in the built APK, and no stack-tagging code in release | n/a (unsigned IPA has no entitlements) |
 | Custom allocators | None: upstream `Memory::Allocate*` uses malloc/posix_memalign, `VcWipingAllocator` uses `operator new`, `lock_secret` only mlocks heap memory. The system allocator tags all of it | Same |

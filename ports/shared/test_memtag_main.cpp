@@ -7,6 +7,8 @@
 #include "vc_mobile.h"
 #include "unity_lite.h"
 
+#include <stdlib.h>
+
 #if defined(__linux__) && defined(__aarch64__)
 #include <sys/auxv.h>
 #endif
@@ -41,6 +43,15 @@ static void test_status_on_this_host (void)
 	if (!hw)
 		TEST_ASSERT_EQUAL_INT (VC_MEMTAG_OFF, s.mode);
 	fprintf (stderr, "  aarch64 host: hw=%d mode=%d ctrl=%ld\n", s.hw_supported, s.mode, s.tagged_addr_ctrl);
+	/* run_mte_qemu.sh sets this: the environment promised sync MTE, so the
+	 * probe must see exactly that. */
+	const char *expect = getenv ("VC_EXPECT_MTE");
+	if (expect && strcmp (expect, "sync") == 0)
+	{
+		TEST_ASSERT_EQUAL_INT (1, s.hw_supported);
+		TEST_ASSERT_EQUAL_INT (VC_MEMTAG_SYNC, s.mode);
+		TEST_ASSERT_EQUAL_INT (1, s.top_byte_ignore);
+	}
 #elif defined(__linux__)
 	TEST_ASSERT_EQUAL_INT (1, s.platform_probe);
 	TEST_ASSERT_EQUAL_INT (0, s.hw_supported);

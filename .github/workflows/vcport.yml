@@ -81,6 +81,21 @@ jobs:
 
   # Phone builds do not wait on a separate host-contract job.
   # Each phone job runs its own small Python check, then builds.
+  # Software Arm MTE: native core under QEMU's MTE emulation with glibc heap
+  # tagging (sync). A planted use-after-free must be caught first, or the
+  # job fails. See ports/shared/run_mte_qemu.sh and ports/docs/mte/.
+  mte-qemu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU user mode and the aarch64 cross compiler
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-user gcc-aarch64-linux-gnu g++-aarch64-linux-gnu cmake
+      - name: Native tests under emulated MTE
+        run: ports/shared/run_mte_qemu.sh
+
   # The full host suite stays local. The phone UI walk stays on a local Mac.
   android:
     runs-on: ubuntu-22.04
