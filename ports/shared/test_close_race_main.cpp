@@ -9,7 +9,9 @@
  while another thread is still copying into it, reading from it, or wiping
  free space. vc_close must wait for or cancel that work, the filesystem must
  come back clean on reopen, and calls with the stale handle must fail with
- VC_ERR_ARGUMENT instead of touching freed memory.
+ VC_ERR_ARGUMENT instead of touching freed memory. Handles are opaque tokens
+ that are never reused (#13), so a stale handle can never reach a volume
+ opened later at the same address.
 
  Build with -DVC_ENABLE_ASAN=ON or -DVC_ENABLE_TSAN=ON to catch races the
  plain run cannot see.
@@ -24,6 +26,7 @@
 #include <cstring>
 #include <string>
 #include <strings.h>
+#include <set>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -370,6 +373,102 @@ static void close_all_during_imports (void)
 	unlink (src.c_str ());
 }
 
+/* #13: stale handles after close must never reach a newer volume (ABA). */
+static VcVolume *open_vol_pim (const std::string &path, int pim)
+{
+	VcOpenOptions o = {};
+	o.path = path.c_str ();
+	o.password = kPassword;
+	o.password_len = strlen (kPassword);
+	o.pim = pim;
+	int err = 0;
+	return vc_open (&o, &err);
+}
+
+static void stale_handle_never_reaches_new_volume (void)
+{
+	const char *scope = "handle table";
+	const int pim = 1; /* fast KDF so many open/close cycles stay quick */
+	const std::string a = temp_path ("aba-a.hc");
+	const std::string b = temp_path ("aba-b.hc");
+	for (const std::string *p : {&a, &b})
+	{
+		unlink (p->c_str ());
+		VcCreateOptions c = {};
+		c.path = p->c_str ();
+		c.password = kPassword;
+		c.password_len = strlen (kPassword);
+		c.pim = pim;
+		c.size_bytes = 4ull * 1024 * 1024;
+		c.cipher = "AES";
+		c.kdf = "HMAC-SHA-512";
+		c.filesystem = "FAT";
+		expect (vc_create_volume (&c) == VC_OK, scope, "create small volume");
+	}
+	VcVolume *stale = open_vol_pim (a, pim);
+	expect (stale != nullptr, scope, "open A");
+	if (!stale)
+		return;
+	const uintptr_t staleBits = (uintptr_t) stale;
+	expect ((staleBits & 1) != 0, scope, "handle is an odd token, not a heap address");
+	vc_close (stale);
+
+	std::set<uintptr_t> seen {staleBits};
+	bool distinct = true, odd = true;
+	VcVolume *live = nullptr;
+	std::atomic<bool> stop {false};
+	std::atomic<int> staleOk {0};
+	/* Hammer the stale handle while volumes open and close underneath. */
+	std::thread hammer ([&] {
+		std::vector<VcDirEntry> e (8);
+		while (!stop.load ())
+		{
+			if (vc_list_root (stale, e.data (), (int) e.size ()) != VC_ERR_ARGUMENT)
+				staleOk++;
+			if (vc_mkdir (stale, "/", "STALE") != VC_ERR_ARGUMENT)
+				staleOk++;
+			if (vc_size (stale) != 0)
+				staleOk++;
+		}
+	});
+	for (int i = 0; i < 24; ++i)
+	{
+		live = open_vol_pim (i % 2 ? a : b, pim);
+		if (!live)
+		{
+			distinct = false;
+			break;
+		}
+		uintptr_t bits = (uintptr_t) live;
+		if (!seen.insert (bits).second)
+			distinct = false;
+		if ((bits & 1) == 0)
+			odd = false;
+		if (i != 23)
+			vc_close (live);
+	}
+	stop.store (true);
+	hammer.join ();
+	expect (distinct, scope, "24 reopens: every handle is new, none equals the stale one");
+	expect (odd, scope, "every handle is an odd token");
+	expect (staleOk.load () == 0, scope, "stale handle refused (VC_ERR_ARGUMENT) during every reopen");
+	if (live)
+	{
+		expect (vc_mkdir (stale, "/", "STALE") == VC_ERR_ARGUMENT, scope, "stale mkdir refused while B is open");
+		expect (!root_has (live, "STALE"), scope, "the live volume never saw the stale call");
+		expect (vc_mkdir (live, "/", "LIVE") == VC_OK, scope, "live handle still works");
+		vc_close (live);
+		vc_close (live); /* idempotent */
+		expect (vc_mkdir (live, "/", "LATE") == VC_ERR_ARGUMENT, scope, "closed live handle refused");
+	}
+	/* Values that were never handed out: even (heap-like) and small. */
+	expect (vc_size ((VcVolume *) (uintptr_t) 0x10000) == 0, scope, "address-like value refused");
+	expect (vc_mkdir ((VcVolume *) (uintptr_t) 0x10001, "/", "X") == VC_ERR_ARGUMENT, scope, "unknown odd value refused");
+	vc_close ((VcVolume *) (uintptr_t) 0x10000); /* must be a no-op, not a free */
+	unlink (a.c_str ());
+	unlink (b.c_str ());
+}
+
 int main ()
 {
 	vc_runtime_start ();
@@ -378,6 +477,7 @@ int main ()
 	close_during_export ();
 	stress_concurrent_close ();
 	close_all_during_imports ();
+	stale_handle_never_reaches_new_volume ();
 	printf ("\n%d passed, %s\n", gPass, gFail ? "FAILURES" : "all ok");
 	return gFail;
 }

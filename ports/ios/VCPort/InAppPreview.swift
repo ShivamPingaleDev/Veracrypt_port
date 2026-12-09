@@ -85,12 +85,7 @@ enum InAppPreview {
     }
 
     private static func wipeFile(_ url: URL) {
-        let length = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        if length > 0 && length <= 64 * 1024 * 1024, let handle = try? FileHandle(forWritingTo: url) {
-            try? handle.write(contentsOf: Data(count: length))
-            try? handle.close()
-        }
-        try? FileManager.default.removeItem(at: url)
+        PlainWipe.wipe(url)
     }
 }
 

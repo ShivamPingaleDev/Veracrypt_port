@@ -10,6 +10,8 @@ import XCTest
 ///  - Nested folder rename/delete leaves the root alone (PR #90).
 ///  - Idle close during a large copy: volume closes, nothing partial left,
 ///    volume still opens (PR #88).
+///  - Home / app switcher wipes decrypted share copies (#40), and a closed
+///    handle never reaches a volume opened after it (#13).
 final class NewFeaturesWalkTests: XCTestCase {
     private let fm = FileManager.default
 
@@ -168,6 +170,69 @@ final class NewFeaturesWalkTests: XCTestCase {
         XCTAssertTrue(root.contains(emojiName), "root keeps the emoji name")
         XCTAssertTrue(root.contains("Docs"))
         VcMobileBridge.close(h)
+    }
+
+    /// #40: share a decrypted file, leave the app: the temp copy is gone.
+    func testHomeLeaveWipesDecryptedShareCopies() {
+        start()
+        let t = VcPortTesting.shared
+        let dir = work("share-leave")
+        let pw = "share-leave-ok"
+        let vol = makeVolume(dir, "share.hc", pw, fs: "FAT")
+        openThroughUi(vol, pw)
+        let note = dir.appendingPathComponent("SHARE.TXT")
+        try? Data("decrypted-share-copy\n".utf8).write(to: note)
+        onMain { t.selectTab(2) }
+        onMain { t.importFiles([note]) }
+        waitUntil(30) { onMainValue { t.entryNames().contains("SHARE.TXT") && !t.busy() } }
+        onMain { t.selectNames(["SHARE.TXT"]) }
+        onMain { t.shareSelected() }
+        waitUntil(30) { onMainValue { !t.lastPlainPaths().isEmpty && !t.busy() } }
+        let copies = onMainValue { t.lastPlainPaths() }
+        XCTAssertFalse(copies.isEmpty)
+        for url in copies {
+            XCTAssertTrue(fm.fileExists(atPath: url.path), "share copy written: \(url.lastPathComponent)")
+        }
+        onMain { t.homeLeave() }
+        pump(1.0)
+        XCTAssertFalse(onMainValue { t.volumeOpen() }, "leave closes the volume")
+        for url in copies {
+            XCTAssertFalse(fm.fileExists(atPath: url.path), "leave wiped \(url.lastPathComponent)")
+        }
+        XCTAssertTrue(onMainValue { t.lastPlainPaths() }.isEmpty)
+    }
+
+    /// #13: a closed handle is refused, even after new volumes open.
+    func testClosedHandleNeverReachesANewVolume() {
+        start()
+        let dir = work("stale-handle")
+        let pw = "stale-handle-ok"
+        let a = makeVolume(dir, "a.hc", pw, fs: "FAT")
+        let b = makeVolume(dir, "b.hc", pw, fs: "exFAT")
+        var err: Int32 = 0
+        guard let stale = VcMobileBridge.open(path: a.path, password: pw, pim: 1, keyfiles: [], error: &err) else {
+            XCTFail("open A: \(err)")
+            return
+        }
+        VcMobileBridge.close(stale)
+        var seen: Set<UInt> = [UInt(bitPattern: Int(bitPattern: UnsafeRawPointer(stale)))]
+        var live: OpaquePointer?
+        for i in 0..<6 {
+            live = VcMobileBridge.open(path: (i % 2 == 0 ? b : a).path, password: pw, pim: 1, keyfiles: [], error: &err)
+            guard let h = live else {
+                XCTFail("reopen \(i): \(err)")
+                return
+            }
+            let bits = UInt(bitPattern: Int(bitPattern: UnsafeRawPointer(h)))
+            XCTAssertTrue(seen.insert(bits).inserted, "handle values are never reused")
+            XCTAssertEqual(bits & 1, 1, "handles are opaque tokens, not addresses")
+            if i < 5 { VcMobileBridge.close(h) }
+        }
+        XCTAssertNotEqual(VcMobileBridge.mkdir(stale, parent: "/", name: "STALE"), 0, "stale handle refused")
+        if let h = live {
+            XCTAssertFalse(VcMobileBridge.listRoot(h).contains { $0.name == "STALE" }, "new volume untouched")
+            VcMobileBridge.close(h)
+        }
     }
 
     func testIdleCloseDuringLargeCopy() {

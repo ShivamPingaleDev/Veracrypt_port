@@ -146,8 +146,8 @@ class MainActivity : AppCompatActivity() {
     internal val usbPreviewLabelState = mutableStateOf("")
     internal val usbListedPreviewState = mutableStateOf("")
     internal val otgCandidatesState = mutableStateOf<List<OtgCandidate>>(emptyList())
-    private var pendingOtgScsi: UsbMassStorage? = null
-    private var pendingOtgFile: File? = null
+    internal var pendingOtgScsi: UsbMassStorage? = null
+    internal var pendingOtgFile: File? = null
     private var usbPermissionReceiver: BroadcastReceiver? = null
     private var usbDetachReceiver: BroadcastReceiver? = null
 
@@ -228,8 +228,8 @@ class MainActivity : AppCompatActivity() {
     internal val newPasswordState = mutableStateOf("")
     internal val hiddenProtectPasswordState = mutableStateOf("")
     private var suppressLock = false
-    private val idleHandler = Handler(Looper.getMainLooper())
-    private val idleRunnable = Runnable {
+    internal val idleHandler = Handler(Looper.getMainLooper())
+    internal val idleRunnable = Runnable {
         if (!suppressLock && NativeBridge.isOpen(handleState.value)) {
             closeOpenVolumes("Idle timeout. Volume closed.")
         }
@@ -280,394 +280,14 @@ class MainActivity : AppCompatActivity() {
     /**
      * Instrumented tests skip SAF CreateDocument / OpenDocument sheets so a
      * session can finish Create → save → Open on the emulator. Production
-     * still uses the system pickers.
+     * still uses the system pickers. Release builds can never turn it on
+     * (#16): the setter ignores true unless this is a debug build. The test
+     * hooks that set it live in androidTest (MainActivityTestHooks.kt).
      */
-    @androidx.annotation.VisibleForTesting
-    var testingSkipSystemPickers = false
-
-    /** Instrumented tests add basket files without the system picker. */
-    @androidx.annotation.VisibleForTesting
-    fun testingCreatePassword(): String = createPasswordState.value
-
-    @androidx.annotation.VisibleForTesting
-    fun testingCreateHiddenPassword(): String = createHiddenPasswordState.value
-
-    @androidx.annotation.VisibleForTesting
-    fun testingAddBasketFiles(files: List<File>) {
-        val uris = files.map { Uri.fromFile(it) }
-        runOnUiThread {
-            basketUrisState.value = basketUrisState.value + uris
-            val extra = uris.associate { uri ->
-                uri.toString() to (BasketHash.sha256(this, uri) ?: "")
-            }
-            basketHashesState.value = basketHashesState.value + extra
-            tabState.intValue = 1
+    internal var skipSystemPickersForTests = false
+        set(value) {
+            field = value && BuildConfig.DEBUG
         }
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingFinishCreateSave(dest: File): Boolean {
-        val srcPath = pendingCreatedPathState.value.ifEmpty { pathState.value }
-        val src = File(srcPath)
-        if (!src.isFile) return false
-        dest.parentFile?.mkdirs()
-        src.inputStream().use { input ->
-            dest.outputStream().use { out ->
-                input.copyTo(out)
-                out.flush()
-                out.fd.sync()
-            }
-        }
-        if (!dest.isFile || dest.length() != src.length()) return false
-        runOnUiThread {
-            incomingState.value = null
-            wipeCreateSecrets(
-                "Saved ${dest.name}. Session cleared. Choose a volume, then Open."
-            )
-        }
-        return true
-    }
-
-    /**
-     * Emulator has no USB Host. Instrumented UI tests inject a disk image so
-     * the Volume tab can show a partition button and Open `/vcport-otg-dev/N`.
-     */
-    @androidx.annotation.VisibleForTesting
-    fun testingInjectFakeUsb(disk: File, byteOffset: Long, byteLength: Long, label: String) {
-        val done = CountDownLatch(1)
-        runOnUiThread {
-            try {
-                pendingOtgScsi?.close()
-                pendingOtgScsi = null
-                pendingOtgFile = disk
-                otgCandidatesState.value = listOf(OtgCandidate(label, byteOffset, byteLength))
-                pathState.value = ""
-                containerUriState.value = null
-                containerLabelState.value = ""
-                statusState.value =
-                    "Simulated USB disk. Pick a partition, then type the password and Open volume. Nothing auto-mounted."
-                tabState.intValue = 0
-            } finally {
-                done.countDown()
-            }
-        }
-        done.await(5, TimeUnit.SECONDS)
-    }
-
-    /**
-     * Emulator has no USB host device, so the select prompt cannot list a real
-     * [UsbDevice]. This only opens the prompt. It does not request permission
-     * and it does not mount.
-     */
-    @androidx.annotation.VisibleForTesting
-    fun testingPreviewUsbSelect(label: String) {
-        val done = CountDownLatch(1)
-        runOnUiThread {
-            try {
-                usbPreviewLabelState.value = label
-                usbListedPreviewState.value = ""
-                usbPromptDevicesState.value = emptyList()
-                usbPromptOpenState.value = true
-                tabState.intValue = 0
-                statusState.value =
-                    "Select a USB device. Grant permission and it shows up under USB devices. Nothing auto-mounts."
-            } finally {
-                done.countDown()
-            }
-        }
-        done.await(5, TimeUnit.SECONDS)
-    }
-
-    /** Test stand-in for the system USB allow button. Still does not mount. */
-    @androidx.annotation.VisibleForTesting
-    fun testingFinishUsbPermission() {
-        val done = CountDownLatch(1)
-        runOnUiThread {
-            try {
-                usbPromptOpenState.value = false
-                usbListedPreviewState.value = usbPreviewLabelState.value
-                statusState.value =
-                    "USB device listed. Nothing auto-mounted."
-            } finally {
-                done.countDown()
-            }
-        }
-        done.await(5, TimeUnit.SECONDS)
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingSelectContainer(file: File) {
-        runOnUiThread {
-            pathState.value = file.absolutePath
-            containerUriState.value = Uri.fromFile(file)
-            containerLabelState.value = file.name
-            incomingState.value = null
-            statusState.value = "Selected ${file.name}. Open volume to browse folders here."
-            tabState.intValue = 0
-        }
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingClearKeyfiles() {
-        val done = CountDownLatch(1)
-        runOnUiThread {
-            try {
-                keyfileUrisState.value = emptyList()
-                hiddenKeyfileUrisState.value = emptyList()
-            } finally {
-                done.countDown()
-            }
-        }
-        done.await(5, TimeUnit.SECONDS)
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingAddKeyfiles(files: List<File>) {
-        val uris = files.map { Uri.fromFile(it) }
-        val done = CountDownLatch(1)
-        runOnUiThread {
-            try {
-                keyfileUrisState.value = keyfileUrisState.value + uris
-            } finally {
-                done.countDown()
-            }
-        }
-        done.await(5, TimeUnit.SECONDS)
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingSnapshotKeyfiles(into: File): List<File> {
-        into.mkdirs()
-        val out = mutableListOf<File>()
-        for (uri in keyfileUrisState.value) {
-            val src = uri.path?.let { File(it) } ?: continue
-            if (!src.isFile) continue
-            val dest = File(into, src.name)
-            src.copyTo(dest, overwrite = true)
-            out += dest
-        }
-        return out
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingImportFiles(files: List<File>) {
-        val handle = handleState.value
-        val dir = dirPathState.value
-        val destDir = if (dir.isEmpty()) "/" else dir
-        if (!NativeBridge.isOpen(handle)) return
-        beginWork("Copying from device…")
-        Thread {
-            for (file in files) {
-                NativeBridge.importFile(
-                    handle,
-                    destDir,
-                    file.absolutePath,
-                    ShareHelper.safeName(file.name)
-                )
-            }
-            runOnUiThread {
-                endWork()
-                loadDir(handle, dir, { entriesState.value = it }, { statusState.value = it })
-            }
-        }.start()
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingSelectNames(names: Set<String>) {
-        runOnUiThread { selectedNamesState.value = names }
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingStatus(): String = statusState.value
-
-    /** The simulated stick from [testingInjectFakeUsb] is pulled out (USB_DEVICE_DETACHED path). */
-    @androidx.annotation.VisibleForTesting
-    fun testingUnplugFakeUsb() {
-        val done = CountDownLatch(1)
-        runOnUiThread {
-            try {
-                onUsbDeviceLost(FAKE_USB_DEVICE, "was unplugged")
-            } finally {
-                done.countDown()
-            }
-        }
-        done.await(5, TimeUnit.SECONDS)
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingTransferNamed(names: Set<String>, destLabel: String, move: Boolean): Boolean {
-        val started = booleanArrayOf(false)
-        val done = CountDownLatch(1)
-        runOnUiThread {
-            try {
-                val mounts = mountedVolumesState.value
-                val dest = mounts.firstOrNull { vol ->
-                    File(vol.path).name.equals(destLabel, ignoreCase = true) ||
-                        vol.label.equals(destLabel, ignoreCase = true)
-                }
-                val src = dest?.let { d ->
-                    mounts.firstOrNull { vol ->
-                        vol.handle != d.handle && vol.entries.any { it.name in names && !it.isDir }
-                    } ?: mounts.firstOrNull { it.handle != d.handle }
-                }
-                if (dest == null || src == null || src.handle == dest.handle) return@runOnUiThread
-                val files = src.entries.filter { it.name in names && !it.isDir }.ifEmpty {
-                    entriesState.value.filter { it.name in names && !it.isDir }
-                }
-                if (files.isEmpty()) return@runOnUiThread
-                val srcIndex = mounts.indexOfFirst { it.handle == src.handle }
-                if (srcIndex >= 0) {
-                    persistActiveMount(dirPathState.value, entriesState.value, listTruncatedState.value)
-                    activeMountIndexState.intValue = srcIndex
-                    handleState.value = src.handle
-                    dirPathState.value = src.dirPath
-                    entriesState.value = src.entries
-                    listTruncatedState.value = src.truncated
-                }
-                selectedNamesState.value = names
-                started[0] = true
-                transferBetweenVolumes(
-                    srcHandle = src.handle,
-                    srcDir = src.dirPath,
-                    files = files,
-                    dest = dest,
-                    move = move,
-                    onSrcEntries = { entriesState.value = it },
-                    onStatus = { statusState.value = it }
-                )
-            } finally {
-                done.countDown()
-            }
-        }
-        done.await(5, TimeUnit.SECONDS)
-        return started[0]
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingLastTransferReport(): String = lastTransferReportState.value
-
-    @androidx.annotation.VisibleForTesting
-    fun testingExportNamed(name: String, dest: File): Boolean {
-        val handle = handleState.value
-        if (!NativeBridge.isOpen(handle)) return false
-        val dir = dirPathState.value
-        val rel = if (dir.isEmpty()) name else "$dir/$name"
-        dest.parentFile?.mkdirs()
-        return NativeBridge.exportFile(handle, rel, dest.absolutePath) == 0
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingEntryNames(): List<String> = entriesState.value.map { it.name }
-
-    /** Labels the Android Files app would see. Empty unless the user allowed sharing. */
-    @androidx.annotation.VisibleForTesting
-    fun testingFilesAppRootLabels(): List<String> = OtgMountShare.roots().map { it.label }
-
-    /** Root ids the system Files app opens. Empty unless the user allowed sharing. */
-    @androidx.annotation.VisibleForTesting
-    fun testingFilesAppRootIds(): List<String> = OtgMountShare.roots().map { it.id }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingOpenDir(name: String) {
-        runOnUiThread {
-            val next = joinDir(dirPathState.value, name)
-            dirPathState.value = next
-            loadDir(handleState.value, next, { entriesState.value = it }, { statusState.value = it })
-        }
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingGoParent() {
-        runOnUiThread {
-            val next = parentDir(dirPathState.value)
-            dirPathState.value = next
-            loadDir(handleState.value, next, { entriesState.value = it }, { statusState.value = it })
-        }
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingCopyHeaderBackup(dest: File): Boolean {
-        val src = File(cacheDir, "volume-header.bak")
-        if (!src.isFile) return false
-        dest.parentFile?.mkdirs()
-        src.copyTo(dest, overwrite = true)
-        return dest.isFile && dest.length() == src.length()
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingRestoreHeader(bak: File) {
-        if (!bak.isFile) return
-        val volumePath = pathState.value
-        val text = passwordState.value
-        val pim = pimState.value.toIntOrNull() ?: 0
-        val keyfileUris = keyfileUrisState.value
-        closeMountedVolume()
-        beginWork("Restoring volume header…")
-        Thread {
-            val temps = mutableListOf<File>()
-            try {
-                val (copied, err) = copyUnlockKeyfiles(keyfileUris)
-                if (err != null) {
-                    runOnUiThread {
-                        endWork()
-                        statusState.value = err
-                    }
-                    return@Thread
-                }
-                temps.addAll(copied)
-                val rc = NativeBridge.restoreHeaders(
-                    volumePath,
-                    bak.absolutePath,
-                    text,
-                    pim,
-                    temps.map { it.absolutePath }.toTypedArray()
-                )
-                runOnUiThread {
-                    endWork()
-                    handleState.value = 0L
-                    entriesState.value = emptyList()
-                    statusState.value = if (rc == 0) {
-                        "Restored volume header. Open with the password that was current when the backup was made."
-                    } else {
-                        headerErrorMessage(rc)
-                    }
-                }
-            } catch (_: Exception) {
-                runOnUiThread {
-                    endWork()
-                    statusState.value = "Restore volume header failed."
-                }
-            } finally {
-                temps.forEach { KeyfileIo.wipe(it) }
-            }
-        }.start()
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingFireIdleTimeout() {
-        runOnUiThread {
-            idleHandler.removeCallbacks(idleRunnable)
-            closeOpenVolumes("Idle timeout. Volume closed.")
-        }
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingHashSelected(name: String) {
-        runOnUiThread {
-            val entry = entriesState.value.firstOrNull { it.name == name } ?: return@runOnUiThread
-            hashVaultFiles(handleState.value, dirPathState.value, listOf(entry)) { statusState.value = it }
-        }
-    }
-
-    @androidx.annotation.VisibleForTesting
-    fun testingPimEstimate(): String = PimEstimator.describe(createKdfState.value, pimState.value)
-
-    @androidx.annotation.VisibleForTesting
-    fun testingVolumeInfo(): String? {
-        val handle = handleState.value
-        if (!NativeBridge.isOpen(handle)) return null
-        return NativeBridge.volumeInfo(handle)
-    }
 
     private fun lookPrefs() = getSharedPreferences("vc_port_look", MODE_PRIVATE)
 
@@ -1402,7 +1022,8 @@ class MainActivity : AppCompatActivity() {
                                                                 scsi.close()
                                                             }
                                                         }
-                                                        fake != null -> {
+                                                        // Only the androidTest fake-USB hook sets this (#16).
+                                                        fake != null && BuildConfig.DEBUG -> {
                                                             try {
                                                                 pendingOtgFile = null
                                                                 val otgPath = OtgBlockStore.bindFile(
@@ -1962,11 +1583,32 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * #13: Home / Recents while work is running. The leave is queued, not
+     * skipped: [endWork] runs it if the app is still in the background when
+     * the work finishes. Coming back to the app first cancels it.
+     */
+    private var leaveDeferred = false
+    private val leaveHandler = Handler(Looper.getMainLooper())
+
+    override fun onStart() {
+        super.onStart()
+        leaveDeferred = false
+    }
+
     override fun onStop() {
         super.onStop()
-        if (suppressLock || busyState.value) {
+        if (suppressLock) {
             return
         }
+        if (busyState.value) {
+            leaveDeferred = true
+            return
+        }
+        leaveNow()
+    }
+
+    private fun leaveNow() {
         // The user ticked Allow Files app. Keep the unlocked volume open so the
         // system Files app can browse it. Screen lock, idle, Dismount, and Panic
         // still close it. Sharing off returns to dismount-on-leave.
@@ -1977,7 +1619,16 @@ class MainActivity : AppCompatActivity() {
         dismountOnLeave()
     }
 
-    private fun persistActiveMount(dirPath: String, entries: List<VaultEntry>, truncated: Boolean) {
+    /** The queued leave from [onStop], once the work that held it has ended. */
+    private fun runDeferredLeave() {
+        if (!leaveDeferred || busyState.value || suppressLock) return
+        leaveDeferred = false
+        // Back in front before the work ended: nothing to do.
+        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return
+        leaveNow()
+    }
+
+    internal fun persistActiveMount(dirPath: String, entries: List<VaultEntry>, truncated: Boolean) {
         val list = mountedVolumesState.value.toMutableList()
         val i = activeMountIndexState.intValue
         if (i in list.indices) {
@@ -2164,7 +1815,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun closeMountedVolume() {
+    internal fun closeMountedVolume() {
         for (vol in mountedVolumesState.value) {
             if (NativeBridge.isOpen(vol.handle)) NativeBridge.closeVolume(vol.handle)
         }
@@ -2250,7 +1901,7 @@ class MainActivity : AppCompatActivity() {
         return victims.map { it.label }
     }
 
-    private fun wipeCreateSecrets(statusMessage: String = "") {
+    internal fun wipeCreateSecrets(statusMessage: String = "") {
         val keys = keyfileUrisState.value + hiddenKeyfileUrisState.value
         keys.forEach { uri ->
             if (uri.scheme == "file") {
@@ -2443,6 +2094,7 @@ class MainActivity : AppCompatActivity() {
         NativeBridge.resetProgress()
         busyState.value = false
         if (pendingUsbLoss.isNotEmpty()) window.decorView.post { closeLostUsbVolumes() }
+        if (leaveDeferred) leaveHandler.post { runDeferredLeave() }
     }
 
     private fun uriLength(uri: Uri): Long {
@@ -2569,30 +2221,30 @@ class MainActivity : AppCompatActivity() {
         val input = KeyfileIo.openReadable(this, uri) ?: return null
         val outFile = File(cacheDir, "from-device-${System.nanoTime()}-${ShareHelper.safeName(name)}")
         val expected = uriLength(uri)
-        return try {
+        // #62: whatever happens below (IOException, OutOfMemoryError, a
+        // provider crash), the plaintext copy is wiped unless it is handed
+        // back to the caller, who wipes it in its own finally.
+        var result: ImportCopy? = null
+        try {
             input.use { src ->
                 outFile.outputStream().use { dest ->
                     copyStreamProgress(src, dest, expected, phase)
                     dest.fd.sync()
                 }
             }
-            when {
-                !outFile.isFile -> {
-                    outFile.delete()
-                    null
-                }
-                // A short (or long) read is not the file. Same rule as the
-                // container copy in copyToCache: never import a partial copy.
-                expected > 0L && outFile.length() != expected -> {
-                    KeyfileIo.wipe(outFile)
-                    null
-                }
-                else -> ImportCopy(outFile, complete = expected > 0L)
+            // A short (or long) read is not the file. Same rule as the
+            // container copy in copyToCache: never import a partial copy.
+            if (outFile.isFile && !(expected > 0L && outFile.length() != expected)) {
+                result = ImportCopy(outFile, complete = expected > 0L)
             }
         } catch (_: Exception) {
-            KeyfileIo.wipe(outFile)
-            null
+            result = null
+        } catch (_: OutOfMemoryError) {
+            result = null
+        } finally {
+            if (result == null) KeyfileIo.wipe(outFile)
         }
+        return result
     }
 
     internal fun createContainer(
@@ -2820,7 +2472,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun headerErrorMessage(rc: Int): String {
+    internal fun headerErrorMessage(rc: Int): String {
         return when (rc) {
             -4 -> coded(rc, "Need a container path and at least a password or keyfile.")
             -2 -> coded(rc, "Wrong password, PIM, or keyfile mix.")
@@ -2917,7 +2569,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun copyUnlockKeyfiles(
+    internal fun copyUnlockKeyfiles(
         keyfileUris: List<Uri>
     ): Pair<MutableList<File>, String?> {
         val temps = mutableListOf<File>()
@@ -3304,7 +2956,7 @@ class MainActivity : AppCompatActivity() {
      * work to end, which is quick because its USB IO now fails. Nothing is
      * remounted when the stick comes back.
      */
-    private fun onUsbDeviceLost(deviceName: String, why: String) {
+    internal fun onUsbDeviceLost(deviceName: String, why: String) {
         pendingOtgScsi?.let {
             if (it.deviceName == deviceName) {
                 it.markGone()
@@ -3702,6 +3354,8 @@ class MainActivity : AppCompatActivity() {
             }
             runOnUiThread {
                 endWork()
+                // #40 parity: a second share must not orphan the first share's copies.
+                lastPlainFilesState.value.filter { it !in dests }.forEach { Hardening.wipeFile(it) }
                 lastPlainFilesState.value = dests
                 onStatus("Share decrypted ${dests.joinToString { it.name }}.")
                 ShareHelper.shareFiles(
@@ -3728,7 +3382,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadDir(
+    internal fun loadDir(
         handle: Long,
         path: String,
         onEntries: (List<VaultEntry>) -> Unit,
@@ -3766,11 +3420,11 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun joinDir(dir: String, name: String): String {
+    internal fun joinDir(dir: String, name: String): String {
         return if (dir.isEmpty()) name else "$dir/$name"
     }
 
-    private fun parentDir(dir: String): String {
+    internal fun parentDir(dir: String): String {
         val slash = dir.lastIndexOf('/')
         return if (slash <= 0) "" else dir.substring(0, slash)
     }
@@ -3903,10 +3557,18 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Exception) {
                     failed = "Could not copy that file into the volume."
                     lastError = failed
+                } catch (_: OutOfMemoryError) {
+                    failed = "Not enough memory to copy that file into the volume."
+                    lastError = failed
                 } finally {
-                    cache?.let { KeyfileIo.wipe(it) }
-                    transferQueue.finish(index, failed)
-                    publishTransferQueue()
+                    // #62: the wipe never throws, and even if it did the queue
+                    // entry still finishes so the rest of the copy goes on.
+                    try {
+                        cache?.let { KeyfileIo.wipe(it) }
+                    } finally {
+                        transferQueue.finish(index, failed)
+                        publishTransferQueue()
+                    }
                 }
             }
             val saveWarning = if (copied > 0) autoSaveSaveWarning(setOf(handle)) else null
@@ -4136,7 +3798,7 @@ class MainActivity : AppCompatActivity() {
         return "$kind ${entry.name}$size, modified ${formatFatStamp(entry.dosDate, entry.dosTime)}. Browsed in this app; this is not a mounted drive."
     }
 
-    private fun hashVaultFiles(
+    internal fun hashVaultFiles(
         handle: Long,
         dirPath: String,
         files: List<VaultEntry>,
@@ -4408,7 +4070,7 @@ class MainActivity : AppCompatActivity() {
         return outFile.absolutePath
     }
 
-    private fun transferBetweenVolumes(
+    internal fun transferBetweenVolumes(
         srcHandle: Long,
         srcDir: String,
         files: List<VaultEntry>,
