@@ -35,10 +35,11 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 case "${1:-}" in
 	--apk)
 		[ -f "${2:-}" ] || { echo "no such APK: ${2:-}" >&2; exit 2; }
-		unzip -oq "$2" 'classes*.dex' -d "$TMP"
+		apk="$2"
+		unzip -oq "$apk" 'classes*.dex' -d "$TMP"
 		set -- "$TMP"/classes*.dex
 		[ -f "$1" ] || { echo "  FAIL: no classes.dex in APK" >&2; exit 1; }
-		if scan apk "$APK_PATTERNS" "$@"; then echo "OK  no test hooks in $(basename "$2") ($# dex)"; else exit 1; fi
+		if scan apk "$APK_PATTERNS" "$@"; then echo "OK  no test hooks in $(basename "$apk") ($# dex)"; else exit 1; fi
 		;;
 	--ipa)
 		[ -f "${2:-}" ] || { echo "no such IPA: ${2:-}" >&2; exit 2; }
