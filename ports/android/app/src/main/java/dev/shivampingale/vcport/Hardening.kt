@@ -40,7 +40,6 @@ object Hardening {
 
     /** Largest file that gets a zero overwrite. Bigger files are only unlinked. */
     private const val OVERWRITE_CAP = 64L * 1024L * 1024L
-    private const val CHUNK = 1 shl 20
     /** Panic keeps at most this many unlinked files open for a background overwrite. */
     private const val MAX_PENDING_SHREDS = 512
 
@@ -52,36 +51,14 @@ object Hardening {
     }
 
     /** Zero [length] bytes through [raf] in 1 MiB chunks. Never allocates the file size. */
-    private fun zeroFill(raf: RandomAccessFile, length: Long) {
-        val zeros = ByteArray(CHUNK)
-        raf.seek(0L)
-        var left = length
-        while (left > 0L) {
-            val n = if (left < CHUNK) left.toInt() else CHUNK
-            raf.write(zeros, 0, n)
-            left -= n
-        }
-        try {
-            raf.fd.sync()
-        } catch (_: Exception) {
-        }
-    }
+    private fun zeroFill(raf: RandomAccessFile, length: Long) = PlainWipe.zeroFill(raf, length)
 
+    /**
+     * Zero (up to [OVERWRITE_CAP]) and delete. Chunked, always deletes even if
+     * the overwrite fails, never throws (#62).
+     */
     fun wipeFile(file: File) {
-        if (!file.exists()) return
-        if (file.isDirectory) {
-            file.listFiles()?.forEach { wipeFile(it) }
-            file.delete()
-            return
-        }
-        val len = file.length().coerceAtLeast(0L)
-        if (len in 1L..OVERWRITE_CAP) {
-            try {
-                RandomAccessFile(file, "rw").use { zeroFill(it, len) }
-            } catch (_: Exception) {
-            }
-        }
-        file.delete()
+        PlainWipe.wipe(file, OVERWRITE_CAP)
     }
 
     /**

@@ -1,0 +1,203 @@
+== s_zero_ct (first 64 MiB)
+Entropy = 7.999997 bits per byte.
+
+Optimum compression would reduce the size
+of this 67108864 byte file by 0 percent.
+
+Chi square distribution for 67108864 samples is 252.00, and randomly
+would exceed this value 54.14 percent of the times.
+
+Arithmetic mean value of data bytes is 127.4835 (127.5 = random).
+Monte Carlo value for Pi is 3.142476269 (error 0.03 percent).
+Serial correlation coefficient is 0.000022 (totally uncorrelated = 0.0).
+
+rngtest: starting FIPS tests...
+rngtest: entropy source drained
+rngtest: bits received from input: 536870912
+rngtest: FIPS 140-2 successes: 26823
+rngtest: FIPS 140-2 failures: 20
+rngtest: FIPS 140-2(2001-10-10) Monobit: 1
+rngtest: FIPS 140-2(2001-10-10) Poker: 3
+rngtest: FIPS 140-2(2001-10-10) Runs: 9
+rngtest: FIPS 140-2(2001-10-10) Long run: 7
+rngtest: FIPS 140-2(2001-10-10) Continuous run: 0
+rngtest: input channel speed: (min=6.285; avg=2584.879; max=19073.486)Mibits/s
+rngtest: FIPS tests speed: (min=4.482; avg=154.456; max=192.661)Mibits/s
+rngtest: Program run time: 3516330 microseconds
+
+== s_text_ct (first 64 MiB)
+Entropy = 7.999997 bits per byte.
+
+Optimum compression would reduce the size
+of this 50331648 byte file by 0 percent.
+
+Chi square distribution for 50331648 samples is 220.49, and randomly
+would exceed this value 94.22 percent of the times.
+
+Arithmetic mean value of data bytes is 127.5084 (127.5 = random).
+Monte Carlo value for Pi is 3.141308308 (error 0.01 percent).
+Serial correlation coefficient is 0.000006 (totally uncorrelated = 0.0).
+
+rngtest: starting FIPS tests...
+rngtest: entropy source drained
+rngtest: bits received from input: 402653184
+rngtest: FIPS 140-2 successes: 20114
+rngtest: FIPS 140-2 failures: 18
+rngtest: FIPS 140-2(2001-10-10) Monobit: 2
+rngtest: FIPS 140-2(2001-10-10) Poker: 4
+rngtest: FIPS 140-2(2001-10-10) Runs: 7
+rngtest: FIPS 140-2(2001-10-10) Long run: 5
+rngtest: FIPS 140-2(2001-10-10) Continuous run: 0
+rngtest: input channel speed: (min=7.697; avg=2363.814; max=19073.486)Mibits/s
+rngtest: FIPS tests speed: (min=1.562; avg=148.769; max=194.627)Mibits/s
+rngtest: Program run time: 2746580 microseconds
+
+== s_free_new (first 64 MiB)
+Entropy = 7.999998 bits per byte.
+
+Optimum compression would reduce the size
+of this 67108864 byte file by 0 percent.
+
+Chi square distribution for 67108864 samples is 220.79, and randomly
+would exceed this value 94.04 percent of the times.
+
+Arithmetic mean value of data bytes is 127.4877 (127.5 = random).
+Monte Carlo value for Pi is 3.141334363 (error 0.01 percent).
+Serial correlation coefficient is 0.000071 (totally uncorrelated = 0.0).
+
+rngtest: starting FIPS tests...
+rngtest: entropy source drained
+rngtest: bits received from input: 536870912
+rngtest: FIPS 140-2 successes: 26825
+rngtest: FIPS 140-2 failures: 18
+rngtest: FIPS 140-2(2001-10-10) Monobit: 2
+rngtest: FIPS 140-2(2001-10-10) Poker: 3
+rngtest: FIPS 140-2(2001-10-10) Runs: 5
+rngtest: FIPS 140-2(2001-10-10) Long run: 8
+rngtest: FIPS 140-2(2001-10-10) Continuous run: 0
+rngtest: input channel speed: (min=20.732; avg=2521.557; max=19073.486)Mibits/s
+rngtest: FIPS tests speed: (min=4.059; avg=152.997; max=190.735)Mibits/s
+rngtest: Program run time: 3553231 microseconds
+
+== s_free_old (first 64 MiB)
+Entropy = 7.999998 bits per byte.
+
+Optimum compression would reduce the size
+of this 67108864 byte file by 0 percent.
+
+Chi square distribution for 67108864 samples is 224.88, and randomly
+would exceed this value 91.31 percent of the times.
+
+Arithmetic mean value of data bytes is 127.5045 (127.5 = random).
+Monte Carlo value for Pi is 3.141704508 (error 0.00 percent).
+Serial correlation coefficient is -0.000012 (totally uncorrelated = 0.0).
+
+rngtest: starting FIPS tests...
+rngtest: entropy source drained
+rngtest: bits received from input: 536870912
+rngtest: FIPS 140-2 successes: 26822
+rngtest: FIPS 140-2 failures: 21
+rngtest: FIPS 140-2(2001-10-10) Monobit: 2
+rngtest: FIPS 140-2(2001-10-10) Poker: 1
+rngtest: FIPS 140-2(2001-10-10) Runs: 8
+rngtest: FIPS 140-2(2001-10-10) Long run: 10
+rngtest: FIPS 140-2(2001-10-10) Continuous run: 0
+rngtest: input channel speed: (min=748.352; avg=2506225.650; max=19531250.000)Kibits/s
+rngtest: FIPS tests speed: (min=3.634; avg=161.021; max=202.909)Mibits/s
+rngtest: Program run time: 3392897 microseconds
+
+== s_all_aes (first 64 MiB)
+Entropy = 7.999997 bits per byte.
+
+Optimum compression would reduce the size
+of this 67108864 byte file by 0 percent.
+
+Chi square distribution for 67108864 samples is 250.86, and randomly
+would exceed this value 56.14 percent of the times.
+
+Arithmetic mean value of data bytes is 127.4881 (127.5 = random).
+Monte Carlo value for Pi is 3.141786763 (error 0.01 percent).
+Serial correlation coefficient is 0.000001 (totally uncorrelated = 0.0).
+
+rngtest: starting FIPS tests...
+rngtest: entropy source drained
+rngtest: bits received from input: 536870912
+rngtest: FIPS 140-2 successes: 26826
+rngtest: FIPS 140-2 failures: 17
+rngtest: FIPS 140-2(2001-10-10) Monobit: 0
+rngtest: FIPS 140-2(2001-10-10) Poker: 3
+rngtest: FIPS 140-2(2001-10-10) Runs: 7
+rngtest: FIPS 140-2(2001-10-10) Long run: 7
+rngtest: FIPS 140-2(2001-10-10) Continuous run: 0
+rngtest: input channel speed: (min=2038320.424; avg=2188005624.274; max=0.000)bits/s
+rngtest: FIPS tests speed: (min=9.485; avg=144.382; max=192.661)Mibits/s
+rngtest: Program run time: 3795733 microseconds
+
+== s_all_casc (first 64 MiB)
+Entropy = 7.999998 bits per byte.
+
+Optimum compression would reduce the size
+of this 67108864 byte file by 0 percent.
+
+Chi square distribution for 67108864 samples is 229.78, and randomly
+would exceed this value 87.00 percent of the times.
+
+Arithmetic mean value of data bytes is 127.4923 (127.5 = random).
+Monte Carlo value for Pi is 3.141630479 (error 0.00 percent).
+Serial correlation coefficient is -0.000043 (totally uncorrelated = 0.0).
+
+rngtest: starting FIPS tests...
+rngtest: entropy source drained
+rngtest: bits received from input: 536870912
+rngtest: FIPS 140-2 successes: 26825
+rngtest: FIPS 140-2 failures: 18
+rngtest: FIPS 140-2(2001-10-10) Monobit: 1
+rngtest: FIPS 140-2(2001-10-10) Poker: 3
+rngtest: FIPS 140-2(2001-10-10) Runs: 8
+rngtest: FIPS 140-2(2001-10-10) Long run: 6
+rngtest: FIPS 140-2(2001-10-10) Continuous run: 0
+rngtest: input channel speed: (min=7235890.014; avg=3136340799.420; max=0.000)bits/s
+rngtest: FIPS tests speed: (min=8.880; avg=170.990; max=198.682)Mibits/s
+rngtest: Program run time: 3168620 microseconds
+
+== s_quick_ctrl (first 64 MiB)
+Entropy = 7.999996 bits per byte.
+
+Optimum compression would reduce the size
+of this 67108864 byte file by 0 percent.
+
+Chi square distribution for 67108864 samples is 342.22, and randomly
+would exceed this value 0.02 percent of the times.
+
+Arithmetic mean value of data bytes is 127.5020 (127.5 = random).
+Monte Carlo value for Pi is 3.140667030 (error 0.03 percent).
+Serial correlation coefficient is 0.000007 (totally uncorrelated = 0.0).
+
+rngtest: starting FIPS tests...
+rngtest: entropy source drained
+rngtest: bits received from input: 536870912
+rngtest: FIPS 140-2 successes: 26817
+rngtest: FIPS 140-2 failures: 26
+rngtest: FIPS 140-2(2001-10-10) Monobit: 7
+rngtest: FIPS 140-2(2001-10-10) Poker: 5
+rngtest: FIPS 140-2(2001-10-10) Runs: 9
+rngtest: FIPS 140-2(2001-10-10) Long run: 12
+rngtest: FIPS 140-2(2001-10-10) Continuous run: 2
+rngtest: input channel speed: (min=47393364.929; avg=2888207445.664; max=0.000)bits/s
+rngtest: FIPS tests speed: (min=5.759; avg=157.850; max=733.596)Mibits/s
+rngtest: Program run time: 3432923 microseconds
+
+== s_headers (1000 volumes: 512-byte header + hidden slot)
+Entropy = 7.999789 bits per byte.
+
+Optimum compression would reduce the size
+of this 1024000 byte file by 0 percent.
+
+Chi square distribution for 1024000 samples is 299.43, and randomly
+would exceed this value 2.92 percent of the times.
+
+Arithmetic mean value of data bytes is 127.4958 (127.5 = random).
+Monte Carlo value for Pi is 3.139652889 (error 0.06 percent).
+Serial correlation coefficient is 0.001599 (totally uncorrelated = 0.0).
+rngtest: FIPS 140-2 successes: 409
+rngtest: FIPS 140-2 failures: 0
