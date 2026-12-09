@@ -7,6 +7,7 @@
 /* Full-format throughput bench. Not a test: prints MiB/s.
  * usage: vc_format_bench <dir> <MiB> [cipher ...] */
 #include "vc_mobile.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -55,10 +56,17 @@ int main (int argc, char **argv)
 	const char *const *ciphers = argc > 3 ? (const char *const *) argv + 3 : defaults;
 	int n = argc > 3 ? argc - 3 : 3;
 	vc_runtime_prepare ();
+	/* The first create runs the one-time algorithm self-test; keep it out. */
+	create_once (path, 2, ciphers[0], 0);
 	for (int i = 0; i < n; ++i)
 	{
-		double q = create_once (path, mib, ciphers[i], 0);
-		double f = create_once (path, mib, ciphers[i], 1);
+		/* Best of three: the fill is what changes, the rest is noise. */
+		double q = 1e9, f = 1e9;
+		for (int r = 0; r < 3; ++r)
+		{
+			q = std::min (q, create_once (path, mib, ciphers[i], 0));
+			f = std::min (f, create_once (path, mib, ciphers[i], 1));
+		}
 		double fill = f - q;
 		printf ("%-24s %6llu MiB  quick %.2fs  full %.2fs  fill %.2fs = %.0f MiB/s\n",
 			ciphers[i], mib, q, f, fill, fill > 0 ? mib / fill : 0.0);
