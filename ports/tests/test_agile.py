@@ -242,7 +242,7 @@ class ProgressiveWalkTests(unittest.TestCase):
     def test_skipped_save_sheet_does_not_delete_the_new_volume(self) -> None:
         sheet = read("ports/ios/VCPort/ShareSheet.swift")
         export = sheet.split("static func exportCopy(urls:", 1)[1]
-        skipped = export.split("if VcPortTesting.shared.skipSystemPickers", 1)[1].split("let controller", 1)[0]
+        skipped = export.split("if SystemSheets.skipped", 1)[1].split("let controller", 1)[0]
         self.assertNotIn("onFinish(nil)", skipped)
         finish = read("ports/ios/VCPort/ContentView.swift")
         self.assertIn("pendingCreateURL ?? containerURL", finish)
@@ -268,7 +268,7 @@ class ProgressiveWalkTests(unittest.TestCase):
         self.assertIn("Cancel queue", view)
         self.assertIn("transferQueue.requestCancel()", main)
         self.assertIn("transferQueue.requestCancel()", view)
-        self.assertIn("transferQueue.begin", main.split("private fun transferBetweenVolumes")[1].split("private fun refreshMountedListing")[0])
+        self.assertIn("transferQueue.begin", main.split("internal fun transferBetweenVolumes")[1].split("private fun refreshMountedListing")[0])
         self.assertIn("transferQueue.begin", view.split("func transferBetweenVolumes")[1].split("func refreshMountedListing")[0])
         self.assertNotIn("WorkManager", main)
         self.assertNotIn("BGTaskScheduler", view)

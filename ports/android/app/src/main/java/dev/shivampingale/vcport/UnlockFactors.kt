@@ -191,11 +191,13 @@ object KeyfileIo {
         return dest
     }
 
+    /**
+     * Zero and delete a plaintext temp file (keyfile copies, `from-device-`
+     * import copies). Overwrites in 1 MiB chunks, always deletes, never
+     * throws, so a caller's `finally` keeps going (#62).
+     */
     fun wipe(file: File) {
-        if (!file.exists()) return
-        val len = file.length().toInt().coerceAtLeast(0)
-        if (len > 0) file.writeBytes(ByteArray(len))
-        file.delete()
+        PlainWipe.wipe(file)
     }
 
     fun readLimited(context: Context, uri: Uri): ByteArray? {

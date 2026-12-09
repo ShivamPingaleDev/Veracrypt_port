@@ -54,6 +54,7 @@ static int ensure_official_self_test (void);
 #include <string>
 #include <sys/types.h>
 #include <unistd.h>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include "vc_secure_vec.h"
@@ -70,6 +71,8 @@ struct VcVolume
 	int read_only;
 	/* One thread at a time works on a volume. Held for a whole public call. */
 	std::recursive_mutex io;
+	/* The opaque handle vc_open gave out for this volume. Never reused. */
+	uintptr_t token = 0;
 	/* Guarded by gVolMu. */
 	int inflight = 0;
 	bool closing = false;
@@ -77,55 +80,126 @@ struct VcVolume
 	std::atomic <bool> cancel {false};
 };
 
-/* Every handle vc_open returned and vc_close has not finished. A call with a
- * pointer that is not here is refused before it is dereferenced, so a stale
- * handle after panic or idle close returns VC_ERR_ARGUMENT, not a crash. */
+/* Handle table (#13). vc_open does not give callers the address of its
+ * VcVolume. It gives an opaque token: an odd number (heap addresses are
+ * even, so a token can never be mistaken for one) built from a counter that
+ * only goes up, mixed with a per-process random salt. A token is never
+ * handed out twice in a process, so a stale handle kept by Java, Kotlin or
+ * Swift after close can never reach a volume opened later at the same
+ * address (no ABA). Every call looks the token up under gVolMu and takes a
+ * lease (inflight) in the same critical section, so close cannot free the
+ * volume between the lookup and the use.
+ *
+ * Inside a public call the library works with the real pointer. VC_ENTER
+ * rebinds its argument to the real pointer, and nested public calls made
+ * with that pointer are let through only on the thread that holds it. */
 static std::mutex gVolMu;
 static std::condition_variable gVolCv;
-static std::unordered_set <VcVolume *> gVols;
+static std::unordered_map <uintptr_t, VcVolume *> gVols;
+static uintptr_t gTokenCounter = 0;
+static uintptr_t gTokenSalt = 0;
+static bool gTokenSaltReady = false;
 /* Volumes this thread is already inside. Internal helpers call public
  * functions (vc_read, vc_write, vc_list_dir); those nest without relocking. */
 static thread_local std::vector <VcVolume *> tlHeld;
+
+static int fill_os_rand (void *buf, size_t n);
 
 static bool held_here (VcVolume *v)
 {
 	return std::find (tlHeld.begin (), tlHeld.end (), v) != tlHeld.end ();
 }
 
+static uintptr_t handle_token (VcVolume *v)
+{
+	return reinterpret_cast <uintptr_t> (v);
+}
+
+/* Caller holds gVolMu. Returns 0 only if the counter ran out (2^31 opens on
+ * a 32-bit build, 2^63 on 64-bit), and then vc_open fails closed. */
+static uintptr_t next_token_unlocked (void)
+{
+	if (!gTokenSaltReady)
+	{
+		uintptr_t salt = 0;
+		if (fill_os_rand (&salt, sizeof (salt)) != 0)
+			salt = 0; /* still unique, only less opaque */
+		gTokenSalt = salt & ~(uintptr_t) 1;
+		gTokenSaltReady = true;
+	}
+	const uintptr_t limit = ~(uintptr_t) 0 >> 1;
+	for (;;)
+	{
+		if (gTokenCounter >= limit)
+			return 0;
+		gTokenCounter++;
+		/* (counter << 1 | 1) is unique and odd; xor with an even salt keeps
+		 * both properties. */
+		uintptr_t token = ((gTokenCounter << 1) | 1) ^ gTokenSalt;
+		/* Keep tokens well away from the small negative error codes the
+		 * JNI open call returns in the same jlong. */
+		const intptr_t asSigned = (intptr_t) token;
+		if (asSigned > -1024 && asSigned < 1024)
+			continue;
+		if (gVols.find (token) == gVols.end ())
+			return token;
+	}
+}
+
+/* Caller holds gVolMu. The live volume for a token, or null. */
+static VcVolume *lookup_unlocked (VcVolume *handle)
+{
+	auto it = gVols.find (handle_token (handle));
+	return it == gVols.end () ? nullptr : it->second;
+}
+
 namespace {
-/* Entry guard for every public call that takes a VcVolume *. */
+/* Entry guard for every public call that takes a VcVolume *. Accepts a live
+ * token, or the real pointer of a volume this thread is already inside. */
 class VolumeUse
 {
 public:
-	explicit VolumeUse (VcVolume *v) : v_ (v), counted_ (false), entered_ (false), rc_ (VC_ERR_ARGUMENT)
+	explicit VolumeUse (VcVolume *v) : v_ (nullptr), counted_ (false), entered_ (false), rc_ (VC_ERR_ARGUMENT)
 	{
 		if (!v)
 			return;
 		if (held_here (v))
 		{
-			/* Nested call on this thread. The outer guard holds the lock. */
+			/* Nested call on this thread with the real pointer. The outer
+			 * guard holds the lock and the lease. */
+			v_ = v;
 			rc_ = VC_OK;
 			return;
 		}
+		VcVolume *real;
 		{
 			std::lock_guard <std::mutex> lock (gVolMu);
-			if (gVols.find (v) == gVols.end ())
+			real = lookup_unlocked (v);
+			if (!real)
 				return;
-			if (v->closing)
+			if (held_here (real))
+			{
+				/* Nested call on this thread with the token. */
+				v_ = real;
+				rc_ = VC_OK;
+				return;
+			}
+			if (real->closing)
 			{
 				rc_ = VC_ERR_CANCELLED;
 				return;
 			}
-			v->inflight++;
+			real->inflight++;
 			counted_ = true;
+			v_ = real;
 		}
-		io_ = std::unique_lock <std::recursive_mutex> (v->io);
-		if (v->cancel.load ())
+		io_ = std::unique_lock <std::recursive_mutex> (real->io);
+		if (real->cancel.load ())
 		{
 			rc_ = VC_ERR_CANCELLED;
 			return;
 		}
-		tlHeld.push_back (v);
+		tlHeld.push_back (real);
 		entered_ = true;
 		rc_ = VC_OK;
 	}
@@ -148,6 +222,8 @@ public:
 	}
 	bool ok () const { return rc_ == VC_OK; }
 	int rc () const { return rc_; }
+	/* The real volume. Valid only while this guard lives and ok() is true. */
+	VcVolume *real () const { return v_; }
 private:
 	VolumeUse (const VolumeUse &);
 	VolumeUse &operator= (const VolumeUse &);
@@ -159,16 +235,21 @@ private:
 };
 }
 
+/* After this, `vol` is the real pointer, kept alive by the guard until the
+ * function returns. Do not hand it out past the call. */
 #define VC_ENTER(vol, fail) \
 	VolumeUse vcUse_ (vol); \
 	if (!vcUse_.ok ()) \
-		return (fail)
+		return (fail); \
+	(vol) = vcUse_.real ()
 #define VC_ENTER_RC(vol) VC_ENTER (vol, vcUse_.rc ())
 
 /* Only valid inside a public call (the guard keeps the handle alive). */
 int vc_cancel_requested (VcVolume *volume)
 {
-	return volume && volume->cancel.load () ? 1 : 0;
+	if (!volume || !held_here (volume))
+		return 0;
+	return volume->cancel.load () ? 1 : 0;
 }
 
 static std::mutex gWorkerMu;
@@ -362,16 +443,26 @@ VcVolume *vc_open (const VcOpenOptions *options, int *error)
 			options->use_backup_header != 0,
 			false);
 
-		VcVolume *handle = new VcVolume;
+		std::unique_ptr <VcVolume> handle (new VcVolume);
 		handle->volume = volume;
 		handle->path = options->path;
 		handle->read_only = options->read_only != 0;
+		uintptr_t token;
 		{
 			std::lock_guard <std::mutex> lock (gVolMu);
-			gVols.insert (handle);
+			token = next_token_unlocked ();
+			if (token == 0)
+			{
+				if (error)
+					*error = VC_ERR_MEMORY;
+				return nullptr;
+			}
+			handle->token = token;
+			gVols[token] = handle.release ();
 		}
 		workers.keep ();
-		return handle;
+		/* An opaque token, not an address. See the handle table above. */
+		return reinterpret_cast <VcVolume *> (token);
 	}
 	catch (PasswordException &)
 	{
@@ -400,21 +491,24 @@ static int fat_flush (VcVolume *volume);
  * already-closed pointers are ignored. Calling it from inside a call on the
  * same volume (same thread) is refused, since it would wait on itself.
  * Copy the cache file back after this. Panic does not. */
-void vc_close (VcVolume *volume)
+void vc_close (VcVolume *handle)
 {
-	if (!volume || held_here (volume))
+	if (!handle)
 		return;
+	VcVolume *volume;
 	{
 		std::unique_lock <std::mutex> lock (gVolMu);
-		if (gVols.find (volume) == gVols.end ())
+		volume = lookup_unlocked (handle);
+		/* Unknown, already closed, or a raw pointer (not a token). */
+		if (!volume || held_here (volume))
 			return;
+		const uintptr_t token = volume->token;
 		if (volume->closing)
 		{
 			/* Someone else is closing it. Return once they are done, so the
-			 * caller can copy the cache file back or wipe it safely. */
-			gVolCv.wait (lock, [volume] {
-				return gVols.find (volume) == gVols.end () || !volume->closing;
-			});
+			 * caller can copy the cache file back or wipe it safely. Only the
+			 * token is looked at here: the volume may be freed meanwhile. */
+			gVolCv.wait (lock, [token] { return gVols.find (token) == gVols.end (); });
 			return;
 		}
 		volume->closing = true;
@@ -422,10 +516,13 @@ void vc_close (VcVolume *volume)
 		gVolCv.wait (lock, [volume] { return volume->inflight == 0; });
 	}
 	/* No call is running and none can start. */
-	fat_flush (volume);
+	{
+		std::lock_guard <std::recursive_mutex> io (volume->io);
+		fat_flush (volume);
+	}
 	{
 		std::lock_guard <std::mutex> lock (gVolMu);
-		gVols.erase (volume);
+		gVols.erase (volume->token);
 		gVolCv.notify_all ();
 	}
 	delete volume;
@@ -437,16 +534,18 @@ void vc_close (VcVolume *volume)
  * and freed. Returns how many it closed. Safe from any thread. */
 int vc_close_all (void)
 {
-	std::vector <VcVolume *> open;
+	std::vector <uintptr_t> open;
 	{
 		std::lock_guard <std::mutex> lock (gVolMu);
-		open.assign (gVols.begin (), gVols.end ());
-		/* Signal every copy at once so they unwind in parallel. */
-		for (VcVolume *v : open)
-			v->cancel.store (true);
+		for (auto &kv : gVols)
+		{
+			open.push_back (kv.first);
+			/* Signal every copy at once so they unwind in parallel. */
+			kv.second->cancel.store (true);
+		}
 	}
-	for (VcVolume *v : open)
-		vc_close (v);
+	for (uintptr_t token : open)
+		vc_close (reinterpret_cast <VcVolume *> (token));
 	return (int) open.size ();
 }
 
@@ -2397,19 +2496,26 @@ static int FormatOpened (const char *path, const char *password, size_t password
 	VcVolume *vol = vc_open (&openOpt, &err);
 	if (!vol)
 		return err != 0 ? err : VC_ERR_FORMAT;
-	if (fullFormat)
+	int rc = VC_OK;
 	{
-		vc_progress_set (0, "Full format");
-		int fillRc = format_fill_data_area (vol, dataBytes, skipVolStart, skipVolEnd);
-		if (fillRc != VC_OK)
+		/* The helpers below work on the real volume; hold a lease for them. */
+		VolumeUse use (vol);
+		if (!use.ok ())
+			rc = use.rc ();
+		else
 		{
-			vc_close (vol);
-			return fillRc;
+			VcVolume *real = use.real ();
+			if (fullFormat)
+			{
+				vc_progress_set (0, "Full format");
+				rc = format_fill_data_area (real, dataBytes, skipVolStart, skipVolEnd);
+			}
+			if (rc == VC_OK)
+				rc = exfat ? vc_exfat_format (real, dataBytes) : format_empty_fat16 (real, dataBytes);
 		}
 	}
-	int fatRc = exfat ? vc_exfat_format (vol, dataBytes) : format_empty_fat16 (vol, dataBytes);
 	vc_close (vol);
-	return fatRc;
+	return rc;
 }
 
 /* New VeraCrypt file. Empty filesystem means FAT under 4 GiB and exFAT at
