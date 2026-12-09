@@ -1,16 +1,46 @@
 import Foundation
 import SwiftUI
 
-/// Hooks the UI walk and in-process tests use to skip Files and share sheets.
-/// Production still presents those sheets.
-extension Notification.Name {
-    static let vcPortTestingColdStart = Notification.Name("dev.shivampingale.vcport.testingColdStart")
-}
-
 extension View {
     func portTag(_ id: String) -> some View {
         accessibilityIdentifier(id)
     }
+}
+
+/// Whether Files and share sheets are skipped. Always false in Release: the
+/// only switch for it is VcPortTesting, which Release does not contain (#16).
+enum SystemSheets {
+    #if DEBUG
+    static var skipped: Bool { VcPortTesting.shared.skipSystemPickers }
+    #else
+    static let skipped = false
+    #endif
+}
+
+/// Runs the Debug test-hook installer on appear and on a test cold start.
+/// In Release it adds nothing.
+struct TestHooksModifier: ViewModifier {
+    let install: () -> Void
+    let coldStart: () -> Void
+
+    func body(content: Content) -> some View {
+        #if DEBUG
+        content
+            .onAppear { install() }
+            .onReceive(NotificationCenter.default.publisher(for: .vcPortTestingColdStart)) { _ in coldStart() }
+        #else
+        content
+        #endif
+    }
+}
+
+#if DEBUG
+/// Hooks the UI walk and in-process tests use to skip Files and share sheets.
+/// Production still presents those sheets. Debug builds only (#16): Release
+/// has none of these symbols, and ports/scripts/check-release-test-hooks.sh
+/// fails the release job if any come back.
+extension Notification.Name {
+    static let vcPortTestingColdStart = Notification.Name("dev.shivampingale.vcport.testingColdStart")
 }
 
 /// In-process session tests skip Files / share sheets the same way Android
@@ -102,8 +132,11 @@ final class VcPortTesting {
     var volumeOpen: () -> Bool = { false }
     var busy: () -> Bool = { false }
     var hashSelected: (String) -> Void = { _ in }
+    var shareSelected: () -> Void = {}
+    var lastPlainPaths: () -> [URL] = { [] }
     var pimEstimate: () -> String = { "" }
     var coldStart: () -> Void = {
         NotificationCenter.default.post(name: .vcPortTestingColdStart, object: nil)
     }
 }
+#endif

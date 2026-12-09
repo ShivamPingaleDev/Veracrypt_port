@@ -111,8 +111,12 @@ object NativeBridge {
     external fun progressPercent(): Int
     external fun progressPhase(): String
 
-    /** Live volume pointer. Error codes from openVolume are 0 and -1..-7. */
-    fun isOpen(handle: Long): Boolean = handle < -7L || handle > 0L
+    /**
+     * True for a volume handle, false for an openVolume error code (0, -1..-11).
+     * Handles are opaque native tokens, not addresses: always odd and at least
+     * 1024 away from zero. Same check as jni_live_handle in android_jni.cpp.
+     */
+    fun isOpen(handle: Long): Boolean = (handle <= -1024L || handle >= 1024L) && (handle and 1L) != 0L
 
     val CIPHERS = listOf(
         "AES",

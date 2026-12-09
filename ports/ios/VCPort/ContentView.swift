@@ -95,6 +95,10 @@ struct ContentView: View {
     @State var copyFromDevicePresented = false
     @State var moveFromDevice = false
     @State var busy = false
+    /// #13: Home / app switcher while work runs. The leave is queued, not
+    /// skipped: endWork runs it if the app is still in the background.
+    @State var leaveDeferred = false
+    @State var leaveTask: UIBackgroundTaskIdentifier = .invalid
     @State var workTitle = ""
     @State var workPercent = -1
     @State var transferQueue = TransferQueue()
@@ -160,11 +164,17 @@ struct ContentView: View {
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
         }
-        .onAppear { installTestingHooks() }
-        .onReceive(NotificationCenter.default.publisher(for: .vcPortTestingColdStart)) { _ in
+        .modifier(TestHooksModifier(install: installTestingHooksIfDebug, coldStart: {
             resetLaunchState()
-            installTestingHooks()
-        }
+            installTestingHooksIfDebug()
+        }))
+    }
+
+    /// Debug: wires the test controls. Release: nothing (#16).
+    func installTestingHooksIfDebug() {
+        #if DEBUG
+        installTestingHooks()
+        #endif
     }
 
     var sessionTabs: some View {
@@ -381,10 +391,15 @@ struct ContentView: View {
     var sessionRoot: some View {
         sessionDialogs
             .onChange(of: scenePhase) { phase in
-                if phase == .background && !holdingForPicker && !busy {
-                    dismountOnLeave()
+                if phase == .background && !holdingForPicker {
+                    if busy {
+                        deferLeaveUntilWorkEnds()
+                    } else {
+                        dismountOnLeave()
+                    }
                 }
                 if phase == .active {
+                    cancelDeferredLeave()
                     bumpIdle()
                 }
             }
@@ -602,6 +617,47 @@ struct ContentView: View {
         workTitle = ""
         workPercent = -1
         VcMobileBridge.resetProgress()
+        if leaveDeferred {
+            DispatchQueue.main.async { runDeferredLeave() }
+        }
+    }
+
+    /// Ask iOS for time so the running work can finish, then close. If the
+    /// time runs out first, close anyway: running copies are cancelled at the
+    /// next cluster and the native layer waits for them (vc_close).
+    func deferLeaveUntilWorkEnds() {
+        leaveDeferred = true
+        guard leaveTask == .invalid else { return }
+        leaveTask = UIApplication.shared.beginBackgroundTask(withName: "vcport-leave") {
+            DispatchQueue.main.async {
+                if leaveDeferred {
+                    leaveDeferred = false
+                    dismountOnLeave()
+                }
+                endLeaveTask()
+            }
+        }
+    }
+
+    func runDeferredLeave() {
+        guard leaveDeferred, !busy else { return }
+        leaveDeferred = false
+        if UIApplication.shared.applicationState == .background && !holdingForPicker {
+            dismountOnLeave()
+        }
+        endLeaveTask()
+    }
+
+    func cancelDeferredLeave() {
+        leaveDeferred = false
+        endLeaveTask()
+    }
+
+    private func endLeaveTask() {
+        if leaveTask != .invalid {
+            UIApplication.shared.endBackgroundTask(leaveTask)
+            leaveTask = .invalid
+        }
     }
 
     func shareInFrontEncrypted() {
@@ -960,21 +1016,7 @@ struct ContentView: View {
     }
 
     func wipeFile(_ url: URL) {
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else { return }
-        if isDir.boolValue {
-            if let children = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) {
-                children.forEach { wipeFile($0) }
-            }
-            try? FileManager.default.removeItem(at: url)
-            return
-        }
-        let length = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        if length > 0 && length <= 64 * 1024 * 1024, let handle = try? FileHandle(forWritingTo: url) {
-            try? handle.write(contentsOf: Data(count: length))
-            try? handle.close()
-        }
-        try? FileManager.default.removeItem(at: url)
+        PlainWipe.wipe(url)
     }
 
     func wipeSessionFiles() {
@@ -1368,6 +1410,9 @@ struct ContentView: View {
         pim = "0"
         hiddenProtectPim = "0"
         newPim = "0"
+        // #40: wipe the decrypted share copies before dropping the list, as
+        // lock and panic do (and as Android's leave path does).
+        lastPlain.forEach { wipeFile($0) }
         lastPlain = []
         forgetUnlock()
         if let next = MountLeave.status(
@@ -1621,6 +1666,7 @@ struct ContentView: View {
         entries = []
         dirPath = ""
         listTruncated = false
+        lastPlain.forEach { wipeFile($0) } // #40: never drop the list without wiping
         lastPlain = []
         selectedNames = []
         clearMountOptions()
@@ -1821,6 +1867,8 @@ struct ContentView: View {
             }
             DispatchQueue.main.async {
                 endWork()
+                // #40: a second share must not orphan the first share's copies.
+                lastPlain.filter { !dests.contains($0) }.forEach { wipeFile($0) }
                 lastPlain = dests
                 status = "Share \(dests.map(\.lastPathComponent).joined(separator: ", ")) with WhatsApp, Mail, Drive, or any app."
                 SystemShare.present(items: dests)
@@ -2714,6 +2762,7 @@ struct ContentView: View {
         incomingFile = nil
         dirPath = ""
         listTruncated = false
+        lastPlain.forEach { wipeFile($0) } // #40: never drop the list without wiping
         lastPlain = []
         selectedNames = []
         createCipher = VcMobileBridge.defaultCipher
@@ -2750,6 +2799,8 @@ struct ContentView: View {
         endWork()
     }
 
+    #if DEBUG
+    /// Test controls (#16). Compiled into Debug only; Release has none.
     func installTestingHooks() {
         let testing = VcPortTesting.shared
         testing.status = { status }
@@ -2972,6 +3023,8 @@ struct ContentView: View {
             showOpenAnother = true
         }
         testing.selectNames = { selectedNames = $0 }
+        testing.shareSelected = { shareVaultFiles(entries.filter { selectedNames.contains($0.name) }) }
+        testing.lastPlainPaths = { lastPlain }
         testing.startPreview = { startInAppPreview() }
         testing.previewName = { previewItem?.name }
         testing.otgDiskEnabled = { FossConfig.enableOtgDisk }
@@ -2989,6 +3042,7 @@ struct ContentView: View {
         testing.busy = { busy }
         testing.ready = true
     }
+    #endif
 
 }
 

@@ -508,7 +508,7 @@ class AndroidHighThreatTests(unittest.TestCase):
         self.assertNotIn("newPim = pim", main)
         create_wipe = main.split("private fun completeSessionReset")[1].split("private fun wipeRamSecrets()")[0]
         self.assertIn('tabState.intValue = 0', create_wipe)
-        leave = main.split("private fun dismountOnLeave()")[1].split("private fun wipeCreateSecrets(")[0]
+        leave = main.split("private fun dismountOnLeave()")[1].split("internal fun wipeCreateSecrets(")[0]
         self.assertIn('newPimState.value = "0"', leave)
         ios_wipe = view.split("func completeSessionReset")[1].split("func clearMountOptions()")[0]
         self.assertIn('newPim = "0"', ios_wipe)
@@ -532,7 +532,7 @@ class AndroidHighThreatTests(unittest.TestCase):
         self.assertIn("wipeUnlockForm()", ios_open)
         self.assertIn("unlockPassword(password, useTextPassword)", main)
         self.assertIn("unlock.pim", view)
-        leave = main.split("private fun dismountOnLeave()")[1].split("private fun wipeCreateSecrets(")[0]
+        leave = main.split("private fun dismountOnLeave()")[1].split("internal fun wipeCreateSecrets(")[0]
         self.assertIn("forgetUnlock()", leave)
         ram = main.split("private fun wipeRamSecrets()")[1].split("private fun resetCreateWizard()")[0]
         self.assertIn("forgetUnlock()", ram)
@@ -574,7 +574,7 @@ class AndroidHighThreatTests(unittest.TestCase):
         self.assertIn("Choose a volume", saver)
         self.assertIn("savedName", saver)
         self.assertNotIn("Type the volume password and Open volume", saver)
-        wipe = main.split("private fun wipeCreateSecrets(")[1].split("private fun completeSessionReset")[0]
+        wipe = main.split("internal fun wipeCreateSecrets(")[1].split("private fun completeSessionReset")[0]
         self.assertIn("completeSessionReset(statusMessage)", wipe)
         complete = main.split("private fun completeSessionReset")[1].split("private fun wipeRamSecrets()")[0]
         self.assertIn("pathState.value = \"\"", complete)
@@ -689,7 +689,7 @@ class AndroidHighThreatTests(unittest.TestCase):
     def test_hash_and_pim_show_progress_not_background(self) -> None:
         main = read_android_ui()
         view = read_ios_ui()
-        android_hash = main.split("private fun hashVaultFiles")[1].split("private fun mkdirInVolume")[0]
+        android_hash = main.split("internal fun hashVaultFiles")[1].split("private fun mkdirInVolume")[0]
         self.assertIn("NativeBridge.setProgress", android_hash)
         self.assertIn("hashResultState", android_hash)
         self.assertIn("hashResultState.value = \"\"", android_hash)
@@ -711,7 +711,7 @@ class AndroidHighThreatTests(unittest.TestCase):
         view = read_ios_ui()
         android_save = main.split("private fun saveMountedContainer")[1].split("private fun saveAllMountedSync")[0]
         self.assertIn("saveCacheToUri", android_save)
-        android = main.split("private fun dismountMountedAt")[1].split("private fun closeMountedVolume")[0]
+        android = main.split("private fun dismountMountedAt")[1].split("internal fun closeMountedVolume")[0]
         self.assertIn("Saving and dismounting", android)
         self.assertIn("saveMountedContainer", android)
         ios = view.split("func dismountMountedAt")[1].split("func transferBetweenVolumes")[0]
@@ -738,7 +738,7 @@ class AndroidHighThreatTests(unittest.TestCase):
     def test_mount_container_persistence_regressions(self) -> None:
         main = read_android_ui()
         view = read_ios_ui()
-        leave = main.split("private fun dismountOnLeave()")[1].split("private fun wipeCreateSecrets(")[0]
+        leave = main.split("private fun dismountOnLeave()")[1].split("internal fun wipeCreateSecrets(")[0]
         self.assertIn("saveAllMountedSync", leave)
         self.assertNotIn("closeMountedVolume()", leave)
         panic = main.split("private fun panicWipe()")[1].split("internal fun beginWork")[0]
@@ -750,7 +750,7 @@ class AndroidHighThreatTests(unittest.TestCase):
         ios_panic = view.split("func panicWipe()")[1].split("func startInAppPreview")[0]
         self.assertIn("closeVolume()", ios_panic)
         self.assertNotIn("autoSaveSaveWarning", ios_panic)
-        xfer = main.split("private fun transferBetweenVolumes")[1].split("private fun refreshMountedListing")[0]
+        xfer = main.split("internal fun transferBetweenVolumes")[1].split("private fun refreshMountedListing")[0]
         self.assertIn("autoSaveSaveWarning", xfer)
         ios_xfer = view.split("func transferBetweenVolumes")[1].split("func refreshMountedListing")[0]
         self.assertIn("autoSaveSaveWarning", ios_xfer)
@@ -781,7 +781,10 @@ class AndroidHighThreatTests(unittest.TestCase):
         self.assertIn("moylali", read("ports/android/app/src/main/java/dev/shivampingale/vcport/OtgUsb.kt"))
         self.assertIn("/vcport-otg-dev/", read("ports/android/app/src/main/java/dev/shivampingale/vcport/OtgBlockStore.kt"))
         self.assertIn("bindFile", read("ports/android/app/src/main/java/dev/shivampingale/vcport/OtgBlockStore.kt"))
-        self.assertIn("testingInjectFakeUsb", main)
+        # #16: test hooks live in androidTest, not in the shipped activity.
+        hooks = read("ports/android/app/src/androidTest/java/dev/shivampingale/vcport/MainActivityTestHooks.kt")
+        self.assertIn("testingInjectFakeUsb", hooks)
+        self.assertNotIn("testingInjectFakeUsb", main)
         panel = read("ports/android/app/src/main/java/dev/shivampingale/vcport/OtgVolumePanel.kt")
         self.assertIn("testTag(\"scan_usb\")", panel)
         self.assertIn("testTag(\"otg_partition\")", panel)
@@ -793,8 +796,8 @@ class AndroidHighThreatTests(unittest.TestCase):
         self.assertIn("EXTRA_PERMISSION_GRANTED", read("ports/android/app/src/main/java/dev/shivampingale/vcport/OtgUsb.kt"))
         self.assertIn("addPermittedUsbDevice", main)
         self.assertIn("USB permission denied", main)
-        self.assertIn("testingPreviewUsbSelect", main)
-        self.assertIn("testingFinishUsbPermission", main)
+        self.assertIn("testingPreviewUsbSelect", hooks)
+        self.assertIn("testingFinishUsbPermission", hooks)
         self.assertIn("class FakeUsbUiTest", read("ports/android/app/src/androidTest/java/dev/shivampingale/vcport/FakeUsbUiTest.kt"))
         self.assertIn("class UiWalkSuite", read("ports/android/app/src/androidTest/java/dev/shivampingale/vcport/UiWalkSuite.kt"))
         walk = read("ports/scripts/run-ui-walk.sh")
@@ -1090,7 +1093,7 @@ class CrossPortGuiParityTests(unittest.TestCase):
         self.assertIn("64-character password", main)
         lock = main.split("private fun lockSession")[1].split("private fun panicWipe")[0]
         self.assertNotIn("SensitiveClipboard.forget", lock)
-        onstop = main.split("override fun onStop()")[1].split("private fun closeMountedVolume()")[0]
+        onstop = main.split("override fun onStop()")[1].split("internal fun closeMountedVolume()")[0]
         self.assertIn("dismountOnLeave()", onstop)
         self.assertNotIn("lockSession()", onstop)
         self.assertIn("Create form kept", main)
@@ -1437,7 +1440,7 @@ class FreezeArchitectureTests(unittest.TestCase):
         self.assertIn('closeOpenVolumes("Screen locked. Volume closed.")', ios)
         self.assertIn("Do not grow a fifth path", android)
         self.assertIn("Do not grow a fifth path", ios)
-        onstop = android.split("override fun onStop()")[1].split("private fun closeMountedVolume()")[0]
+        onstop = android.split("override fun onStop()")[1].split("internal fun closeMountedVolume()")[0]
         self.assertIn("dismountOnLeave()", onstop)
         self.assertNotIn("closeOpenVolumes", onstop)
         self.assertIn("WorkOverlay", android)

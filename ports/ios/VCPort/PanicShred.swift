@@ -70,6 +70,42 @@ enum PanicShred {
     }
 }
 
+/// Synchronous overwrite-then-delete for plaintext temp files (share copies,
+/// preview copies). Same rules as Android PlainWipe (#62): the overwrite
+/// uses a fixed 1 MiB buffer, never a buffer the size of the file, and the
+/// file is removed even when the overwrite fails.
+enum PlainWipe {
+    static func wipe(_ url: URL, overwriteCap: Int = PanicShred.overwriteCap) {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return }
+        defer { try? fm.removeItem(at: url) }
+        if isDir.boolValue {
+            if let children = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) {
+                children.forEach { wipe($0, overwriteCap: overwriteCap) }
+            }
+            return
+        }
+        let length = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard length > 0, length <= overwriteCap, let handle = try? FileHandle(forWritingTo: url) else { return }
+        defer { try? handle.close() }
+        let chunk = PanicShred.chunk
+        let zeros = Data(count: chunk)
+        var left = length
+        do {
+            try handle.seek(toOffset: 0)
+            while left > 0 {
+                let n = min(left, chunk)
+                try handle.write(contentsOf: n == chunk ? zeros : zeros.prefix(n))
+                left -= n
+            }
+            try handle.synchronize()
+        } catch {
+            // Fall through: the deferred remove still runs.
+        }
+    }
+}
+
 /// Plain cover shown while the scene is not active, so the app-switcher
 /// snapshot iOS writes to disk shows no file names or passwords.
 

@@ -329,7 +329,7 @@ internal fun MainActivity.CreateVolumePane(
                     if (!status.startsWith("Already in this session")) {
                         status = "Keyfile generator failed."
                     }
-                } else if (testingSkipSystemPickers) {
+                } else if (skipSystemPickersForTests) {
 
                     status = "Generated and added ${files.first().name}. Save a copy."
                 } else {
@@ -498,7 +498,7 @@ internal fun MainActivity.CreateVolumePane(
                         if (!status.startsWith("Already in this session")) {
                             status = "Nested keyfile generator failed."
                         }
-                    } else if (testingSkipSystemPickers) {
+                    } else if (skipSystemPickersForTests) {
 
                         status = "Generated nested keyfile ${files.first().name}. Save a copy."
                     } else {
@@ -547,7 +547,7 @@ internal fun MainActivity.CreateVolumePane(
 
                         NativeBridge.resetEntropy()
                         entropyPercent = 0
-                        if (!testingSkipSystemPickers) {
+                        if (!skipSystemPickersForTests) {
 
                             holdLockForPicker()
                             window.decorView.post {

@@ -1,0 +1,8 @@
+zero-file ciphertext: 12976128 blocks, repeated 16-byte blocks: 0
+text-file ciphertext: 3145728 blocks, repeated 16-byte blocks: 0
+A vs O same-offset zero-file ciphertext: equal bytes 262168 of 67108864 (random expects ~262144)
+A xor O chi-square: 259.9 (255 df)
+A-aes.hc plaintext/marker hits: {'VC Port known pl': 0, 'EXFAT   ': 0, 'F6.BIN': 0, 'F7.BIN': 0, 'VERA': 0, '\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00': 0}
+B-casc.hc plaintext/marker hits: {'VC Port known pl': 0, 'EXFAT   ': 0, 'F6.BIN': 0, 'F7.BIN': 0, 'VERA': 0, '\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00': 0}
+headers: 1000 volumes, unique salts 1000, repeated 16-byte blocks 0
+headers chi-square: 299.4 (255 df, 1e-6 tail ~341)

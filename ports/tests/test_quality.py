@@ -349,9 +349,12 @@ class BlackBoxTests(unittest.TestCase):
         self.assertIn("headerKeyfileURLs", ios_view)
         self.assertIn("clearMountOptions", ios_view)
         main = read_android_ui()
-        self.assertIn("testingFinishCreateSave", main)
-        self.assertIn("testingSkipSystemPickers", main)
-        self.assertIn("testingRestoreHeader", main)
+        # #16: hooks compile only into the androidTest APK.
+        hooks = read("ports/android/app/src/androidTest/java/dev/shivampingale/vcport/MainActivityTestHooks.kt")
+        for hook in ("testingFinishCreateSave", "testingSkipSystemPickers", "testingRestoreHeader"):
+            self.assertIn(hook, hooks)
+            self.assertNotIn(hook, main)
+        self.assertIn("skipSystemPickersForTests", main)
         self.assertIn("applySessionKeyfiles", main)
         self.assertIn("tools_change_password", main)
         self.assertIn("Check for updates", ui)

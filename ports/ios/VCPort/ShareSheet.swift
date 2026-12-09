@@ -4,7 +4,7 @@ import UIKit
 /// System share sheet. A locked container is shared as-is, with no password.
 enum SystemShare {
     static func present(items: [Any]) {
-        if VcPortTesting.shared.skipSystemPickers { return }
+        if SystemSheets.skipped { return }
         let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
         guard let root = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
@@ -46,7 +46,7 @@ enum SystemFiles {
     }
 
     static func exportCopy(urls: [URL], onFinish: @escaping ([URL]?) -> Void) {
-        if VcPortTesting.shared.skipSystemPickers {
+        if SystemSheets.skipped {
             return
         }
         let controller = FilesExportController(onFinish: onFinish)

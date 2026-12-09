@@ -1,0 +1,56 @@
+/private/tmp/claude-501/s/368405883143/scratchpad/gen/aes-sha512-full-fat.hc
+  ok   last 128 KiB != first 128 KiB
+  ok   primary header         decrypts: magic=1 keycrc=1 hdrcrc=1
+  ok   backup header          decrypts: magic=1 keycrc=1 hdrcrc=1
+  ok   backup salt differs from primary salt
+  ok   backup has same master key
+  ok   hidden-header slot (65536) differs from backup hidden slot
+  => all ok
+/private/tmp/claude-501/s/368405883143/scratchpad/gen/aes-sha512-full-fat-2.hc
+  ok   last 128 KiB != first 128 KiB
+  ok   primary header         decrypts: magic=1 keycrc=1 hdrcrc=1
+  ok   backup header          decrypts: magic=1 keycrc=1 hdrcrc=1
+  ok   backup salt differs from primary salt
+  ok   backup has same master key
+  ok   hidden-header slot (65536) differs from backup hidden slot
+  => all ok
+/private/tmp/claude-501/s/368405883143/scratchpad/gen/aes-sha256-full-exfat.hc
+  ok   last 128 KiB != first 128 KiB
+  ok   primary header         decrypts: magic=1 keycrc=1 hdrcrc=1
+  ok   backup header          decrypts: magic=1 keycrc=1 hdrcrc=1
+  ok   backup salt differs from primary salt
+  ok   backup has same master key
+  ok   hidden-header slot (65536) differs from backup hidden slot
+  => all ok
+/private/tmp/claude-501/s/368405883143/scratchpad/gen/aes-sha512-quick-fat.hc
+  ok   last 128 KiB != first 128 KiB
+  ok   primary header         decrypts: magic=1 keycrc=1 hdrcrc=1
+  ok   backup header          decrypts: magic=1 keycrc=1 hdrcrc=1
+  ok   backup salt differs from primary salt
+  ok   backup has same master key
+  ok   hidden-header slot (65536) differs from backup hidden slot
+  => all ok
+/private/tmp/claude-501/s/368405883143/scratchpad/gen/aes-sha512-pim7-full.hc
+  ok   last 128 KiB != first 128 KiB
+  ok   primary header         decrypts: magic=1 keycrc=1 hdrcrc=1
+  ok   backup header          decrypts: magic=1 keycrc=1 hdrcrc=1
+  ok   backup salt differs from primary salt
+  ok   backup has same master key
+  ok   hidden-header slot (65536) differs from backup hidden slot
+  => all ok
+/private/tmp/claude-501/s/368405883143/scratchpad/gen/aes-sha512-hidden-full.hc
+  ok   last 128 KiB != first 128 KiB
+  ok   primary header         decrypts: magic=1 keycrc=1 hdrcrc=1
+  ok   backup header          decrypts: magic=1 keycrc=1 hdrcrc=1
+  ok   backup salt differs from primary salt
+  ok   backup has same master key
+  ok   hidden-header slot (65536) differs from backup hidden slot
+  ok   hidden primary header  decrypts: magic=1 keycrc=1 hdrcrc=1
+  ok   hidden backup header   decrypts: magic=1 keycrc=1 hdrcrc=1
+  ok   hidden backup salt differs
+  ok   hidden backup same master key
+  ok   hidden key != outer key
+  => all ok
+serpent-sha512-full: first/last 128 KiB differ
+twofish-sha512-full: first/last 128 KiB differ
+cascade-whirl-full: first/last 128 KiB differ

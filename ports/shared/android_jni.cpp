@@ -106,11 +106,14 @@ static void jni_wipe_string(std::string &s)
 	s.shrink_to_fit();
 }
 
-/* Error codes are 0 and VC_ERR_* (-1..-7). A live VcVolume* may look negative
- * as signed jlong on 64-bit Android. */
+/* Handles are opaque tokens from the native handle table (#13), not
+ * addresses: always odd and never within 1024 of zero, so they cannot be
+ * confused with the 0 and VC_ERR_* codes openVolume returns in the same
+ * jlong. This is only a cheap shape check; the native layer looks every
+ * token up under its lock and refuses stale or unknown ones. */
 static int jni_live_handle(jlong handle)
 {
-	return handle < (jlong) VC_ERR_SELFTEST || handle > 0;
+	return (handle <= -1024 || handle >= 1024) && (handle & 1) != 0;
 }
 
 static JavaVM *g_otg_vm = nullptr;
