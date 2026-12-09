@@ -1,0 +1,5 @@
+1681:2026-12-09T06:26:55.1965510Z > Task :app:buildCMakeDebug[arm64-v8a]-2 FAILED
+1684:2026-12-09T06:26:55.2066195Z C/C++: clang: error: '-fsanitize=memtag-stack' requires hardware support (+memtag). For Armv8 or Armv9, try compiling with -march=armv8a+memtag or -march=armv9a+memtag
+1748:2026-12-09T06:27:00.7729673Z   FAILED: CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/cpu.c.o 
+1750:2026-12-09T06:27:00.7789632Z   clang: error: '-fsanitize=memtag-stack' requires hardware support (+memtag). For Armv8 or Armv9, try compiling with -march=armv8a+memtag or -march=armv9a+memtag
+1771:2026-12-09T06:27:00.7934193Z BUILD FAILED in 3m 43s

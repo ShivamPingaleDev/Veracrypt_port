@@ -1,0 +1,513 @@
+﻿2026-12-09T06:40:52.0849146Z Current runner version: '2.338.2'
+2026-12-09T06:40:52.0870992Z ##[group]Runner Image Provisioner
+2026-12-09T06:40:52.0871718Z Hosted Compute Agent
+2026-12-09T06:40:52.0872289Z Version: 20261111.635
+2026-12-09T06:40:52.0872885Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-12-09T06:40:52.0873520Z Build Date: 2026-11-11T01:49:01Z
+2026-12-09T06:40:52.0874145Z Worker ID: {004ca46e-0858-48c9-a97d-be29ac945a6e}
+2026-12-09T06:40:52.0874745Z Region: westus2
+2026-12-09T06:40:52.0875271Z Cloud: Azure
+2026-12-09T06:40:52.0875748Z ##[endgroup]
+2026-12-09T06:40:52.0876851Z ##[group]Operating System
+2026-12-09T06:40:52.0877490Z Ubuntu
+2026-12-09T06:40:52.0877946Z 24.04.5
+2026-12-09T06:40:52.0878416Z LTS
+2026-12-09T06:40:52.0879073Z ##[endgroup]
+2026-12-09T06:40:52.0879531Z ##[group]Runner Image
+2026-12-09T06:40:52.0880148Z Image: ubuntu-24.04
+2026-12-09T06:40:52.0880643Z Version: 20261129.29.1
+2026-12-09T06:40:52.0881735Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261129.29/images/ubuntu/Ubuntu2404-Readme.md
+2026-12-09T06:40:52.0883042Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261129.29
+2026-12-09T06:40:52.0883937Z ##[endgroup]
+2026-12-09T06:40:52.0884917Z ##[group]GITHUB_TOKEN Permissions
+2026-12-09T06:40:52.0886556Z Contents: read
+2026-12-09T06:40:52.0887061Z Metadata: read
+2026-12-09T06:40:52.0887610Z Packages: read
+2026-12-09T06:40:52.0888138Z ##[endgroup]
+2026-12-09T06:40:52.0890196Z Secret source: Actions
+2026-12-09T06:40:52.0891102Z Cache mode: write
+2026-12-09T06:40:52.0891712Z Prepare workflow directory
+2026-12-09T06:40:52.1158337Z Prepare all required actions
+2026-12-09T06:40:52.1214102Z Getting action download info
+2026-12-09T06:40:52.5513514Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-12-09T06:40:52.7824707Z Complete job name: mte-qemu
+2026-12-09T06:40:52.8544490Z ##[group]Run actions/checkout@v4
+2026-12-09T06:40:52.8545209Z with:
+2026-12-09T06:40:52.8545632Z   repository: ShivamPingaleDev/Veracrypt_port
+2026-12-09T06:40:52.8549441Z   token: ***
+2026-12-09T06:40:52.8549837Z   ssh-strict: true
+2026-12-09T06:40:52.8550304Z   ssh-user: git
+2026-12-09T06:40:52.8550744Z   persist-credentials: true
+2026-12-09T06:40:52.8551175Z   clean: true
+2026-12-09T06:40:52.8551558Z   sparse-checkout-cone-mode: true
+2026-12-09T06:40:52.8552006Z   fetch-depth: 1
+2026-12-09T06:40:52.8552399Z   fetch-tags: false
+2026-12-09T06:40:52.8552796Z   show-progress: true
+2026-12-09T06:40:52.8553188Z   lfs: false
+2026-12-09T06:40:52.8553562Z   submodules: false
+2026-12-09T06:40:52.8553957Z   set-safe-directory: true
+2026-12-09T06:40:52.8554406Z   allow-unsafe-pr-checkout: false
+2026-12-09T06:40:52.8555055Z ##[endgroup]
+2026-12-09T06:40:53.2005030Z Syncing repository: ShivamPingaleDev/Veracrypt_port
+2026-12-09T06:40:53.2007548Z ##[group]Getting Git version info
+2026-12-09T06:40:53.2008385Z Working directory is '/home/runner/work/Veracrypt_port/Veracrypt_port'
+2026-12-09T06:40:53.2009922Z [command]/usr/bin/git version
+2026-12-09T06:40:53.2094123Z git version 2.56.1
+2026-12-09T06:40:53.2111037Z ##[endgroup]
+2026-12-09T06:40:53.2123847Z Temporarily overriding HOME='/home/runner/work/_temp/cffb4894-1c09-4b80-a57c-a9b96e6bfd89' before making global git config changes
+2026-12-09T06:40:53.2126187Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-09T06:40:53.2128364Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Veracrypt_port/Veracrypt_port
+2026-12-09T06:40:53.2203561Z Deleting the contents of '/home/runner/work/Veracrypt_port/Veracrypt_port'
+2026-12-09T06:40:53.2208934Z ##[group]Initializing the repository
+2026-12-09T06:40:53.2213031Z [command]/usr/bin/git init /home/runner/work/Veracrypt_port/Veracrypt_port
+2026-12-09T06:40:53.2333877Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-09T06:40:53.2335474Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-09T06:40:53.2336846Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-09T06:40:53.2338285Z hint: call:
+2026-12-09T06:40:53.2339091Z hint:
+2026-12-09T06:40:53.2339885Z hint: 	git config --global init.defaultBranch <name>
+2026-12-09T06:40:53.2340807Z hint:
+2026-12-09T06:40:53.2341897Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-09T06:40:53.2343288Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-09T06:40:53.2344464Z hint:
+2026-12-09T06:40:53.2345144Z hint: 	git branch -m <name>
+2026-12-09T06:40:53.2345936Z hint:
+2026-12-09T06:40:53.2346940Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-09T06:40:53.2348516Z Initialized empty Git repository in /home/runner/work/Veracrypt_port/Veracrypt_port/.git/
+2026-12-09T06:40:53.2364746Z [command]/usr/bin/git remote add origin https://github.com/ShivamPingaleDev/Veracrypt_port
+2026-12-09T06:40:53.2425118Z ##[endgroup]
+2026-12-09T06:40:53.2426212Z ##[group]Disabling automatic garbage collection
+2026-12-09T06:40:53.2429761Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-09T06:40:53.2472839Z ##[endgroup]
+2026-12-09T06:40:53.2474071Z ##[group]Setting up auth
+2026-12-09T06:40:53.2474825Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-09T06:40:53.2515016Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-09T06:40:53.2959960Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-09T06:40:53.2998460Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-09T06:40:53.3211385Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-09T06:40:53.3252317Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-09T06:40:53.3463467Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-09T06:40:53.3507552Z ##[endgroup]
+2026-12-09T06:40:53.3518192Z ##[group]Fetching the repository
+2026-12-09T06:40:53.3519884Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +f0f2ef595a02e7bd8aa266b6327c1e3b7055e43f:refs/remotes/pull/100/merge
+2026-12-09T06:40:54.8313140Z From https://github.com/ShivamPingaleDev/Veracrypt_port
+2026-12-09T06:40:54.8320122Z  * [new ref]         f0f2ef595a02e7bd8aa266b6327c1e3b7055e43f -> pull/100/merge
+2026-12-09T06:40:54.8326868Z ##[endgroup]
+2026-12-09T06:40:54.8328325Z ##[group]Determining the checkout info
+2026-12-09T06:40:54.8330061Z ##[endgroup]
+2026-12-09T06:40:54.8334021Z [command]/usr/bin/git sparse-checkout disable
+2026-12-09T06:40:54.8400864Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-09T06:40:54.8434557Z ##[group]Checking out the ref
+2026-12-09T06:40:54.8438196Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/100/merge
+2026-12-09T06:40:55.1020430Z Note: switching to 'refs/remotes/pull/100/merge'.
+2026-12-09T06:40:55.1020960Z 
+2026-12-09T06:40:55.1021165Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-12-09T06:40:55.1021719Z changes and commit them, and you can discard any commits you make in this
+2026-12-09T06:40:55.1022289Z state without impacting any branches by switching back to a branch.
+2026-12-09T06:40:55.1022688Z 
+2026-12-09T06:40:55.1022898Z If you want to create a new branch to retain commits you create, you may
+2026-12-09T06:40:55.1023493Z do so (now or later) by using -c with the switch command. Example:
+2026-12-09T06:40:55.1023841Z 
+2026-12-09T06:40:55.1023958Z   git switch -c <new-branch-name>
+2026-12-09T06:40:55.1024567Z 
+2026-12-09T06:40:55.1024686Z Or undo this operation with:
+2026-12-09T06:40:55.1024946Z 
+2026-12-09T06:40:55.1025045Z   git switch -
+2026-12-09T06:40:55.1025296Z 
+2026-12-09T06:40:55.1025541Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-12-09T06:40:55.1026154Z 
+2026-12-09T06:40:55.1026597Z HEAD is now at f0f2ef5 Merge 9ca8665262764e25a47c16813b828a654bd23abc into 378089bf91e91782e1083bb3826f7ccc9f263498
+2026-12-09T06:40:55.1046366Z ##[endgroup]
+2026-12-09T06:40:55.1092866Z [command]/usr/bin/git log -1 --format=%H
+2026-12-09T06:40:55.1122734Z f0f2ef595a02e7bd8aa266b6327c1e3b7055e43f
+2026-12-09T06:40:55.1329570Z ##[group]Run sudo apt-get update -q
+2026-12-09T06:40:55.1329963Z [36;1msudo apt-get update -q[0m
+2026-12-09T06:40:55.1330390Z [36;1msudo apt-get install -y -q qemu-user gcc-aarch64-linux-gnu g++-aarch64-linux-gnu cmake[0m
+2026-12-09T06:40:55.1374330Z shell: /usr/bin/bash -e {0}
+2026-12-09T06:40:55.1374611Z ##[endgroup]
+2026-12-09T06:40:55.2099920Z Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [144 B]
+2026-12-09T06:40:55.2412972Z Hit:2 http://azure.archive.ubuntu.com/ubuntu noble InRelease
+2026-12-09T06:40:55.2419415Z Get:6 https://packages.microsoft.com/ubuntu/24.04/prod noble InRelease [3600 B]
+2026-12-09T06:40:55.2429613Z Get:3 http://azure.archive.ubuntu.com/ubuntu noble-updates InRelease [126 kB]
+2026-12-09T06:40:55.2496114Z Get:4 http://azure.archive.ubuntu.com/ubuntu noble-backports InRelease [126 kB]
+2026-12-09T06:40:55.2497135Z Get:5 http://azure.archive.ubuntu.com/ubuntu noble-security InRelease [126 kB]
+2026-12-09T06:40:55.3637665Z Get:7 https://packages.microsoft.com/ubuntu/24.04/prod noble/main amd64 Packages [919 kB]
+2026-12-09T06:40:55.3793564Z Get:8 https://packages.microsoft.com/ubuntu/24.04/prod noble/main arm64 Packages [840 kB]
+2026-12-09T06:40:55.3847795Z Get:9 https://packages.microsoft.com/ubuntu/24.04/prod noble/main armhf Packages [12.7 kB]
+2026-12-09T06:40:55.4149845Z Get:10 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 Packages [1549 kB]
+2026-12-09T06:40:55.4234771Z Get:11 http://azure.archive.ubuntu.com/ubuntu noble-updates/main Translation-en [329 kB]
+2026-12-09T06:40:55.4263059Z Get:12 http://azure.archive.ubuntu.com/ubuntu noble-updates/universe amd64 Packages [1756 kB]
+2026-12-09T06:40:55.4338392Z Get:13 http://azure.archive.ubuntu.com/ubuntu noble-updates/universe Translation-en [363 kB]
+2026-12-09T06:40:55.4363839Z Get:14 http://azure.archive.ubuntu.com/ubuntu noble-updates/restricted amd64 Packages [2082 kB]
+2026-12-09T06:40:55.4449696Z Get:15 http://azure.archive.ubuntu.com/ubuntu noble-updates/restricted Translation-en [471 kB]
+2026-12-09T06:40:55.4490159Z Get:16 http://azure.archive.ubuntu.com/ubuntu noble-updates/multiverse amd64 Packages [50.7 kB]
+2026-12-09T06:40:55.4501620Z Get:17 http://azure.archive.ubuntu.com/ubuntu noble-updates/multiverse Translation-en [14.9 kB]
+2026-12-09T06:40:55.4785722Z Get:18 http://azure.archive.ubuntu.com/ubuntu noble-backports/universe amd64 Packages [31.2 kB]
+2026-12-09T06:40:55.5254914Z Get:19 http://azure.archive.ubuntu.com/ubuntu noble-security/main amd64 Packages [1309 kB]
+2026-12-09T06:40:55.5724620Z Get:20 http://azure.archive.ubuntu.com/ubuntu noble-security/main Translation-en [259 kB]
+2026-12-09T06:40:55.5748198Z Get:21 http://azure.archive.ubuntu.com/ubuntu noble-security/universe amd64 Packages [1288 kB]
+2026-12-09T06:40:55.5801435Z Get:22 http://azure.archive.ubuntu.com/ubuntu noble-security/universe Translation-en [273 kB]
+2026-12-09T06:40:55.5823137Z Get:23 http://azure.archive.ubuntu.com/ubuntu noble-security/restricted amd64 Packages [1979 kB]
+2026-12-09T06:40:55.5900898Z Get:24 http://azure.archive.ubuntu.com/ubuntu noble-security/restricted Translation-en [451 kB]
+2026-12-09T06:40:55.5926643Z Get:25 http://azure.archive.ubuntu.com/ubuntu noble-security/multiverse amd64 Packages [54.3 kB]
+2026-12-09T06:40:55.5939637Z Get:26 http://azure.archive.ubuntu.com/ubuntu noble-security/multiverse Translation-en [13.5 kB]
+2026-12-09T06:41:00.2078351Z Fetched 14.4 MB in 1s (11.9 MB/s)
+2026-12-09T06:41:01.5025372Z Reading package lists...
+2026-12-09T06:41:01.5371692Z Reading package lists...
+2026-12-09T06:41:01.8638355Z Building dependency tree...
+2026-12-09T06:41:01.8644706Z Reading state information...
+2026-12-09T06:41:02.1217741Z The following additional packages will be installed:
+2026-12-09T06:41:02.1218337Z   binutils-aarch64-linux-gnu cmake-data cpp-13-aarch64-linux-gnu
+2026-12-09T06:41:02.1219118Z   cpp-aarch64-linux-gnu g++-13-aarch64-linux-gnu gcc-13-aarch64-linux-gnu
+2026-12-09T06:41:02.1219681Z   gcc-13-aarch64-linux-gnu-base gcc-13-cross-base gcc-14-cross-base
+2026-12-09T06:41:02.1220816Z   libasan8-arm64-cross libatomic1-arm64-cross libc6-arm64-cross
+2026-12-09T06:41:02.1221353Z   libc6-dev-arm64-cross libgcc-13-dev-arm64-cross libgcc-s1-arm64-cross
+2026-12-09T06:41:02.1221763Z   libgomp1-arm64-cross libhwasan0-arm64-cross libitm1-arm64-cross libjsoncpp25
+2026-12-09T06:41:02.1224437Z   liblsan0-arm64-cross librhash0 libstdc++-13-dev-arm64-cross
+2026-12-09T06:41:02.1224987Z   libstdc++6-arm64-cross libtsan2-arm64-cross libubsan1-arm64-cross
+2026-12-09T06:41:02.1230533Z   linux-libc-dev-arm64-cross qemu-user-binfmt
+2026-12-09T06:41:02.1242551Z Suggested packages:
+2026-12-09T06:41:02.1243259Z   binutils-doc cmake-doc cmake-format elpa-cmake-mode ninja-build
+2026-12-09T06:41:02.1244062Z   gcc-13-locales cpp-13-doc cpp-doc gcc-13-doc manpages-dev
+2026-12-09T06:41:02.1244412Z   gdb-aarch64-linux-gnu gcc-doc
+2026-12-09T06:41:02.1578235Z The following NEW packages will be installed:
+2026-12-09T06:41:02.1580413Z   binutils-aarch64-linux-gnu cmake cmake-data cpp-13-aarch64-linux-gnu
+2026-12-09T06:41:02.1581093Z   cpp-aarch64-linux-gnu g++-13-aarch64-linux-gnu g++-aarch64-linux-gnu
+2026-12-09T06:41:02.1581660Z   gcc-13-aarch64-linux-gnu gcc-13-aarch64-linux-gnu-base gcc-13-cross-base
+2026-12-09T06:41:02.1582191Z   gcc-14-cross-base gcc-aarch64-linux-gnu libasan8-arm64-cross
+2026-12-09T06:41:02.1582710Z   libatomic1-arm64-cross libc6-arm64-cross libc6-dev-arm64-cross
+2026-12-09T06:41:02.1589424Z   libgcc-13-dev-arm64-cross libgcc-s1-arm64-cross libgomp1-arm64-cross
+2026-12-09T06:41:02.1590039Z   libhwasan0-arm64-cross libitm1-arm64-cross libjsoncpp25 liblsan0-arm64-cross
+2026-12-09T06:41:02.1590484Z   librhash0 libstdc++-13-dev-arm64-cross libstdc++6-arm64-cross
+2026-12-09T06:41:02.1593941Z   libtsan2-arm64-cross libubsan1-arm64-cross linux-libc-dev-arm64-cross
+2026-12-09T06:41:02.1596141Z   qemu-user qemu-user-binfmt
+2026-12-09T06:41:02.1978102Z 0 upgraded, 31 newly installed, 0 to remove and 87 not upgraded.
+2026-12-09T06:41:02.1978584Z Need to get 83.2 MB of archives.
+2026-12-09T06:41:02.1979196Z After this operation, 349 MB of additional disk space will be used.
+2026-12-09T06:41:02.1979687Z Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [144 B]
+2026-12-09T06:41:02.2246187Z Get:2 http://azure.archive.ubuntu.com/ubuntu noble/main amd64 libjsoncpp25 amd64 1.9.5-6build1 [82.8 kB]
+2026-12-09T06:41:02.2287620Z Get:3 http://azure.archive.ubuntu.com/ubuntu noble/main amd64 librhash0 amd64 1.4.3-3build1 [129 kB]
+2026-12-09T06:41:02.2360116Z Get:4 http://azure.archive.ubuntu.com/ubuntu noble/main amd64 cmake-data all 3.28.3-1build7 [2155 kB]
+2026-12-09T06:41:02.2973954Z Get:5 http://azure.archive.ubuntu.com/ubuntu noble/main amd64 cmake amd64 3.28.3-1build7 [11.2 MB]
+2026-12-09T06:41:02.5306941Z Get:6 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 gcc-13-aarch64-linux-gnu-base amd64 13.3.0-6ubuntu2~24.04.1cross1 [51.9 kB]
+2026-12-09T06:41:02.5332177Z Get:7 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 cpp-13-aarch64-linux-gnu amd64 13.3.0-6ubuntu2~24.04.1cross1 [10.8 MB]
+2026-12-09T06:41:02.6680991Z Get:8 http://azure.archive.ubuntu.com/ubuntu noble/main amd64 cpp-aarch64-linux-gnu amd64 4:13.2.0-7ubuntu1 [5332 B]
+2026-12-09T06:41:02.6699604Z Get:9 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 binutils-aarch64-linux-gnu amd64 2.42-4ubuntu2.11 [3712 kB]
+2026-12-09T06:41:02.7280946Z Get:10 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 gcc-13-cross-base all 13.3.0-6ubuntu2~24.04.1cross1 [46.5 kB]
+2026-12-09T06:41:02.7302732Z Get:11 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 gcc-14-cross-base all 14.2.0-4ubuntu2~24.04.1cross1 [46.1 kB]
+2026-12-09T06:41:02.7330730Z Get:12 http://azure.archive.ubuntu.com/ubuntu noble/main amd64 libc6-arm64-cross all 2.39-0ubuntu8cross1 [1197 kB]
+2026-12-09T06:41:02.7530626Z Get:13 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 libgcc-s1-arm64-cross all 14.2.0-4ubuntu2~24.04.1cross1 [61.9 kB]
+2026-12-09T06:41:02.7560859Z Get:14 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 libgomp1-arm64-cross all 14.2.0-4ubuntu2~24.04.1cross1 [110 kB]
+2026-12-09T06:41:02.7582756Z Get:15 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 libitm1-arm64-cross all 14.2.0-4ubuntu2~24.04.1cross1 [31.1 kB]
+2026-12-09T06:41:02.7730660Z Get:16 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 libatomic1-arm64-cross all 14.2.0-4ubuntu2~24.04.1cross1 [11.5 kB]
+2026-12-09T06:41:02.7731959Z Get:17 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 libasan8-arm64-cross all 14.2.0-4ubuntu2~24.04.1cross1 [524 kB]
+2026-12-09T06:41:02.7760831Z Get:18 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 liblsan0-arm64-cross all 14.2.0-4ubuntu2~24.04.1cross1 [238 kB]
+2026-12-09T06:41:02.8251881Z Get:19 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 libtsan2-arm64-cross all 14.2.0-4ubuntu2~24.04.1cross1 [500 kB]
+2026-12-09T06:41:02.8400118Z Get:20 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 libstdc++6-arm64-cross all 14.2.0-4ubuntu2~24.04.1cross1 [659 kB]
+2026-12-09T06:41:02.8728546Z Get:21 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 libubsan1-arm64-cross all 14.2.0-4ubuntu2~24.04.1cross1 [219 kB]
+2026-12-09T06:41:02.8826339Z Get:22 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 libhwasan0-arm64-cross all 14.2.0-4ubuntu2~24.04.1cross1 [304 kB]
+2026-12-09T06:41:02.8901925Z Get:23 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 libgcc-13-dev-arm64-cross all 13.3.0-6ubuntu2~24.04.1cross1 [2616 kB]
+2026-12-09T06:41:02.9207637Z Get:24 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 gcc-13-aarch64-linux-gnu amd64 13.3.0-6ubuntu2~24.04.1cross1 [21.1 MB]
+2026-12-09T06:41:03.4315780Z Get:25 http://azure.archive.ubuntu.com/ubuntu noble/main amd64 linux-libc-dev-arm64-cross all 6.8.0-25.25cross1 [1375 kB]
+2026-12-09T06:41:03.4910971Z Get:26 http://azure.archive.ubuntu.com/ubuntu noble/main amd64 libc6-dev-arm64-cross all 2.39-0ubuntu8cross1 [1629 kB]
+2026-12-09T06:41:03.5409294Z Get:27 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 libstdc++-13-dev-arm64-cross all 13.3.0-6ubuntu2~24.04.1cross1 [2656 kB]
+2026-12-09T06:41:03.5860212Z Get:28 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 g++-13-aarch64-linux-gnu amd64 13.3.0-6ubuntu2~24.04.1cross1 [12.2 MB]
+2026-12-09T06:41:03.7058291Z Get:29 http://azure.archive.ubuntu.com/ubuntu noble/main amd64 gcc-aarch64-linux-gnu amd64 4:13.2.0-7ubuntu1 [1210 B]
+2026-12-09T06:41:03.7153180Z Get:30 http://azure.archive.ubuntu.com/ubuntu noble/main amd64 g++-aarch64-linux-gnu amd64 4:13.2.0-7ubuntu1 [962 B]
+2026-12-09T06:41:03.7166003Z Get:31 http://azure.archive.ubuntu.com/ubuntu noble-updates/universe amd64 qemu-user amd64 1:8.2.2+ds-0ubuntu1.20 [9652 kB]
+2026-12-09T06:41:03.9168772Z Get:32 http://azure.archive.ubuntu.com/ubuntu noble-updates/universe amd64 qemu-user-binfmt amd64 1:8.2.2+ds-0ubuntu1.20 [3644 B]
+2026-12-09T06:41:04.3213271Z Fetched 83.2 MB in 2s (48.0 MB/s)
+2026-12-09T06:41:04.3429638Z Selecting previously unselected package libjsoncpp25:amd64.
+2026-12-09T06:41:04.4674381Z (Reading database ... 
+2026-12-09T06:41:04.4674749Z (Reading database ... 5%
+2026-12-09T06:41:04.4675034Z (Reading database ... 10%
+2026-12-09T06:41:04.4675232Z (Reading database ... 15%
+2026-12-09T06:41:04.4675414Z (Reading database ... 20%
+2026-12-09T06:41:04.4675638Z (Reading database ... 25%
+2026-12-09T06:41:04.4676259Z (Reading database ... 30%
+2026-12-09T06:41:04.4676446Z (Reading database ... 35%
+2026-12-09T06:41:04.4676621Z (Reading database ... 40%
+2026-12-09T06:41:04.4676797Z (Reading database ... 45%
+2026-12-09T06:41:04.4676972Z (Reading database ... 50%
+2026-12-09T06:41:04.4727165Z (Reading database ... 55%
+2026-12-09T06:41:04.7099027Z (Reading database ... 60%
+2026-12-09T06:41:04.8171604Z (Reading database ... 65%
+2026-12-09T06:41:05.0337732Z (Reading database ... 70%
+2026-12-09T06:41:05.5146781Z (Reading database ... 75%
+2026-12-09T06:41:05.9280888Z (Reading database ... 80%
+2026-12-09T06:41:06.2328941Z (Reading database ... 85%
+2026-12-09T06:41:06.6516782Z (Reading database ... 90%
+2026-12-09T06:41:07.2555493Z (Reading database ... 95%
+2026-12-09T06:41:07.2555784Z (Reading database ... 100%
+2026-12-09T06:41:07.2556075Z (Reading database ... 217194 files and directories currently installed.)
+2026-12-09T06:41:07.2602502Z Preparing to unpack .../00-libjsoncpp25_1.9.5-6build1_amd64.deb ...
+2026-12-09T06:41:07.2829252Z Unpacking libjsoncpp25:amd64 (1.9.5-6build1) ...
+2026-12-09T06:41:07.3177952Z Selecting previously unselected package librhash0:amd64.
+2026-12-09T06:41:07.3309012Z Preparing to unpack .../01-librhash0_1.4.3-3build1_amd64.deb ...
+2026-12-09T06:41:07.3317390Z Unpacking librhash0:amd64 (1.4.3-3build1) ...
+2026-12-09T06:41:07.4265569Z Selecting previously unselected package cmake-data.
+2026-12-09T06:41:07.4396542Z Preparing to unpack .../02-cmake-data_3.28.3-1build7_all.deb ...
+2026-12-09T06:41:07.4507905Z Unpacking cmake-data (3.28.3-1build7) ...
+2026-12-09T06:41:07.9757326Z Selecting previously unselected package cmake.
+2026-12-09T06:41:07.9906859Z Preparing to unpack .../03-cmake_3.28.3-1build7_amd64.deb ...
+2026-12-09T06:41:07.9994608Z Unpacking cmake (3.28.3-1build7) ...
+2026-12-09T06:41:08.2561632Z Selecting previously unselected package gcc-13-aarch64-linux-gnu-base:amd64.
+2026-12-09T06:41:08.2695022Z Preparing to unpack .../04-gcc-13-aarch64-linux-gnu-base_13.3.0-6ubuntu2~24.04.1cross1_amd64.deb ...
+2026-12-09T06:41:08.3320794Z Unpacking gcc-13-aarch64-linux-gnu-base:amd64 (13.3.0-6ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:08.3774448Z Selecting previously unselected package cpp-13-aarch64-linux-gnu.
+2026-12-09T06:41:08.3908087Z Preparing to unpack .../05-cpp-13-aarch64-linux-gnu_13.3.0-6ubuntu2~24.04.1cross1_amd64.deb ...
+2026-12-09T06:41:08.4433826Z Unpacking cpp-13-aarch64-linux-gnu (13.3.0-6ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:08.7372588Z Selecting previously unselected package cpp-aarch64-linux-gnu.
+2026-12-09T06:41:08.7504094Z Preparing to unpack .../06-cpp-aarch64-linux-gnu_4%3a13.2.0-7ubuntu1_amd64.deb ...
+2026-12-09T06:41:08.7512555Z Unpacking cpp-aarch64-linux-gnu (4:13.2.0-7ubuntu1) ...
+2026-12-09T06:41:08.7834626Z Selecting previously unselected package binutils-aarch64-linux-gnu.
+2026-12-09T06:41:08.7968900Z Preparing to unpack .../07-binutils-aarch64-linux-gnu_2.42-4ubuntu2.11_amd64.deb ...
+2026-12-09T06:41:08.7976910Z Unpacking binutils-aarch64-linux-gnu (2.42-4ubuntu2.11) ...
+2026-12-09T06:41:08.9850434Z Selecting previously unselected package gcc-13-cross-base.
+2026-12-09T06:41:08.9981656Z Preparing to unpack .../08-gcc-13-cross-base_13.3.0-6ubuntu2~24.04.1cross1_all.deb ...
+2026-12-09T06:41:09.0027115Z Unpacking gcc-13-cross-base (13.3.0-6ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:09.0547337Z Selecting previously unselected package gcc-14-cross-base.
+2026-12-09T06:41:09.0680764Z Preparing to unpack .../09-gcc-14-cross-base_14.2.0-4ubuntu2~24.04.1cross1_all.deb ...
+2026-12-09T06:41:09.0693957Z Unpacking gcc-14-cross-base (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:09.0923160Z Selecting previously unselected package libc6-arm64-cross.
+2026-12-09T06:41:09.1057668Z Preparing to unpack .../10-libc6-arm64-cross_2.39-0ubuntu8cross1_all.deb ...
+2026-12-09T06:41:09.1065617Z Unpacking libc6-arm64-cross (2.39-0ubuntu8cross1) ...
+2026-12-09T06:41:09.1589765Z Selecting previously unselected package libgcc-s1-arm64-cross.
+2026-12-09T06:41:09.1725058Z Preparing to unpack .../11-libgcc-s1-arm64-cross_14.2.0-4ubuntu2~24.04.1cross1_all.deb ...
+2026-12-09T06:41:09.1808530Z Unpacking libgcc-s1-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:09.2322952Z Selecting previously unselected package libgomp1-arm64-cross.
+2026-12-09T06:41:09.2457531Z Preparing to unpack .../12-libgomp1-arm64-cross_14.2.0-4ubuntu2~24.04.1cross1_all.deb ...
+2026-12-09T06:41:09.2466031Z Unpacking libgomp1-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:09.2838388Z Selecting previously unselected package libitm1-arm64-cross.
+2026-12-09T06:41:09.2974589Z Preparing to unpack .../13-libitm1-arm64-cross_14.2.0-4ubuntu2~24.04.1cross1_all.deb ...
+2026-12-09T06:41:09.2981916Z Unpacking libitm1-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:09.3381155Z Selecting previously unselected package libatomic1-arm64-cross.
+2026-12-09T06:41:09.3516945Z Preparing to unpack .../14-libatomic1-arm64-cross_14.2.0-4ubuntu2~24.04.1cross1_all.deb ...
+2026-12-09T06:41:09.3525565Z Unpacking libatomic1-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:09.3841766Z Selecting previously unselected package libasan8-arm64-cross.
+2026-12-09T06:41:09.3977692Z Preparing to unpack .../15-libasan8-arm64-cross_14.2.0-4ubuntu2~24.04.1cross1_all.deb ...
+2026-12-09T06:41:09.3985784Z Unpacking libasan8-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:09.4407604Z Selecting previously unselected package liblsan0-arm64-cross.
+2026-12-09T06:41:09.4542864Z Preparing to unpack .../16-liblsan0-arm64-cross_14.2.0-4ubuntu2~24.04.1cross1_all.deb ...
+2026-12-09T06:41:09.4597535Z Unpacking liblsan0-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:09.4864840Z Selecting previously unselected package libtsan2-arm64-cross.
+2026-12-09T06:41:09.5010544Z Preparing to unpack .../17-libtsan2-arm64-cross_14.2.0-4ubuntu2~24.04.1cross1_all.deb ...
+2026-12-09T06:41:09.5092331Z Unpacking libtsan2-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:09.5483562Z Selecting previously unselected package libstdc++6-arm64-cross.
+2026-12-09T06:41:09.5615143Z Preparing to unpack .../18-libstdc++6-arm64-cross_14.2.0-4ubuntu2~24.04.1cross1_all.deb ...
+2026-12-09T06:41:09.5708155Z Unpacking libstdc++6-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:09.6322214Z Selecting previously unselected package libubsan1-arm64-cross.
+2026-12-09T06:41:09.6454850Z Preparing to unpack .../19-libubsan1-arm64-cross_14.2.0-4ubuntu2~24.04.1cross1_all.deb ...
+2026-12-09T06:41:09.6463021Z Unpacking libubsan1-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:09.6747827Z Selecting previously unselected package libhwasan0-arm64-cross.
+2026-12-09T06:41:09.6884309Z Preparing to unpack .../20-libhwasan0-arm64-cross_14.2.0-4ubuntu2~24.04.1cross1_all.deb ...
+2026-12-09T06:41:09.7141786Z Unpacking libhwasan0-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:09.7520082Z Selecting previously unselected package libgcc-13-dev-arm64-cross.
+2026-12-09T06:41:09.7657403Z Preparing to unpack .../21-libgcc-13-dev-arm64-cross_13.3.0-6ubuntu2~24.04.1cross1_all.deb ...
+2026-12-09T06:41:09.7665900Z Unpacking libgcc-13-dev-arm64-cross (13.3.0-6ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:09.9491139Z Selecting previously unselected package gcc-13-aarch64-linux-gnu.
+2026-12-09T06:41:09.9627126Z Preparing to unpack .../22-gcc-13-aarch64-linux-gnu_13.3.0-6ubuntu2~24.04.1cross1_amd64.deb ...
+2026-12-09T06:41:09.9668742Z Unpacking gcc-13-aarch64-linux-gnu (13.3.0-6ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:10.4665678Z Selecting previously unselected package linux-libc-dev-arm64-cross.
+2026-12-09T06:41:10.4796199Z Preparing to unpack .../23-linux-libc-dev-arm64-cross_6.8.0-25.25cross1_all.deb ...
+2026-12-09T06:41:10.4805195Z Unpacking linux-libc-dev-arm64-cross (6.8.0-25.25cross1) ...
+2026-12-09T06:41:10.6372604Z Selecting previously unselected package libc6-dev-arm64-cross.
+2026-12-09T06:41:10.6507638Z Preparing to unpack .../24-libc6-dev-arm64-cross_2.39-0ubuntu8cross1_all.deb ...
+2026-12-09T06:41:10.6524850Z Unpacking libc6-dev-arm64-cross (2.39-0ubuntu8cross1) ...
+2026-12-09T06:41:10.7918366Z Selecting previously unselected package libstdc++-13-dev-arm64-cross.
+2026-12-09T06:41:10.8054924Z Preparing to unpack .../25-libstdc++-13-dev-arm64-cross_13.3.0-6ubuntu2~24.04.1cross1_all.deb ...
+2026-12-09T06:41:10.8062902Z Unpacking libstdc++-13-dev-arm64-cross (13.3.0-6ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:11.1234184Z Selecting previously unselected package g++-13-aarch64-linux-gnu.
+2026-12-09T06:41:11.1366743Z Preparing to unpack .../26-g++-13-aarch64-linux-gnu_13.3.0-6ubuntu2~24.04.1cross1_amd64.deb ...
+2026-12-09T06:41:11.1404554Z Unpacking g++-13-aarch64-linux-gnu (13.3.0-6ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:11.4391438Z Selecting previously unselected package gcc-aarch64-linux-gnu.
+2026-12-09T06:41:11.4524047Z Preparing to unpack .../27-gcc-aarch64-linux-gnu_4%3a13.2.0-7ubuntu1_amd64.deb ...
+2026-12-09T06:41:11.4532955Z Unpacking gcc-aarch64-linux-gnu (4:13.2.0-7ubuntu1) ...
+2026-12-09T06:41:11.4748846Z Selecting previously unselected package g++-aarch64-linux-gnu.
+2026-12-09T06:41:11.4881963Z Preparing to unpack .../28-g++-aarch64-linux-gnu_4%3a13.2.0-7ubuntu1_amd64.deb ...
+2026-12-09T06:41:11.4890336Z Unpacking g++-aarch64-linux-gnu (4:13.2.0-7ubuntu1) ...
+2026-12-09T06:41:11.5096779Z Selecting previously unselected package qemu-user.
+2026-12-09T06:41:11.5230016Z Preparing to unpack .../29-qemu-user_1%3a8.2.2+ds-0ubuntu1.20_amd64.deb ...
+2026-12-09T06:41:11.5237380Z Unpacking qemu-user (1:8.2.2+ds-0ubuntu1.20) ...
+2026-12-09T06:41:11.9560204Z Selecting previously unselected package qemu-user-binfmt.
+2026-12-09T06:41:11.9698087Z Preparing to unpack .../30-qemu-user-binfmt_1%3a8.2.2+ds-0ubuntu1.20_amd64.deb ...
+2026-12-09T06:41:11.9720991Z Unpacking qemu-user-binfmt (1:8.2.2+ds-0ubuntu1.20) ...
+2026-12-09T06:41:12.0614644Z Setting up binutils-aarch64-linux-gnu (2.42-4ubuntu2.11) ...
+2026-12-09T06:41:12.0759516Z Setting up gcc-14-cross-base (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.0824399Z Setting up qemu-user (1:8.2.2+ds-0ubuntu1.20) ...
+2026-12-09T06:41:12.0856048Z Setting up gcc-13-cross-base (13.3.0-6ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.0917283Z Setting up libc6-arm64-cross (2.39-0ubuntu8cross1) ...
+2026-12-09T06:41:12.0938587Z Setting up libjsoncpp25:amd64 (1.9.5-6build1) ...
+2026-12-09T06:41:12.0958536Z Setting up libitm1-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.0979174Z Setting up linux-libc-dev-arm64-cross (6.8.0-25.25cross1) ...
+2026-12-09T06:41:12.1000097Z Setting up librhash0:amd64 (1.4.3-3build1) ...
+2026-12-09T06:41:12.1016637Z Setting up gcc-13-aarch64-linux-gnu-base:amd64 (13.3.0-6ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.1037544Z Setting up cmake-data (3.28.3-1build7) ...
+2026-12-09T06:41:12.1100374Z Setting up qemu-user-binfmt (1:8.2.2+ds-0ubuntu1.20) ...
+2026-12-09T06:41:12.1139672Z Setting up libgcc-s1-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.1157451Z Setting up libatomic1-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.1175788Z Setting up liblsan0-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.1198869Z Setting up libgomp1-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.1222800Z Setting up cpp-13-aarch64-linux-gnu (13.3.0-6ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.1241482Z Setting up libhwasan0-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.1259854Z Setting up libc6-dev-arm64-cross (2.39-0ubuntu8cross1) ...
+2026-12-09T06:41:12.1280712Z Setting up libstdc++6-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.1299399Z Setting up cpp-aarch64-linux-gnu (4:13.2.0-7ubuntu1) ...
+2026-12-09T06:41:12.1316351Z Setting up cmake (3.28.3-1build7) ...
+2026-12-09T06:41:12.1334753Z Setting up libasan8-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.1352158Z Setting up libtsan2-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.1369828Z Setting up libubsan1-arm64-cross (14.2.0-4ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.1413133Z Setting up libgcc-13-dev-arm64-cross (13.3.0-6ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.1431851Z Setting up gcc-13-aarch64-linux-gnu (13.3.0-6ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.1450262Z Setting up libstdc++-13-dev-arm64-cross (13.3.0-6ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.1468546Z Setting up g++-13-aarch64-linux-gnu (13.3.0-6ubuntu2~24.04.1cross1) ...
+2026-12-09T06:41:12.1488937Z Setting up gcc-aarch64-linux-gnu (4:13.2.0-7ubuntu1) ...
+2026-12-09T06:41:12.1515279Z Setting up g++-aarch64-linux-gnu (4:13.2.0-7ubuntu1) ...
+2026-12-09T06:41:12.1539395Z Processing triggers for systemd (255.4-1ubuntu8.19) ...
+2026-12-09T06:41:12.1819730Z Processing triggers for man-db (2.12.0-4build2) ...
+2026-12-09T06:41:12.1865535Z Not building database; man-db/auto-update is not 'true'.
+2026-12-09T06:41:12.1878117Z Processing triggers for libc-bin (2.39-0ubuntu8.12) ...
+2026-12-09T06:41:13.3319600Z 
+2026-12-09T06:41:13.3320279Z Running kernel seems to be up-to-date.
+2026-12-09T06:41:13.3321098Z 
+2026-12-09T06:41:13.3321234Z No services need to be restarted.
+2026-12-09T06:41:13.3321428Z 
+2026-12-09T06:41:13.3321550Z No containers need to be restarted.
+2026-12-09T06:41:13.3321813Z 
+2026-12-09T06:41:13.3321969Z No user sessions are running outdated binaries.
+2026-12-09T06:41:13.3322151Z 
+2026-12-09T06:41:13.3322305Z No VM guests are running outdated hypervisor (qemu) binaries on this host.
+2026-12-09T06:41:14.6635097Z ##[group]Run ports/shared/run_mte_qemu.sh
+2026-12-09T06:41:14.6635382Z [36;1mports/shared/run_mte_qemu.sh[0m
+2026-12-09T06:41:14.6673002Z shell: /usr/bin/bash -e {0}
+2026-12-09T06:41:14.6673220Z ##[endgroup]
+2026-12-09T06:41:14.6760474Z qemu-aarch64 version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)
+2026-12-09T06:41:14.6772205Z aarch64-linux-gnu-g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+2026-12-09T06:41:14.9068066Z -- The C compiler identification is GNU 13.3.0
+2026-12-09T06:41:14.9821241Z -- The CXX compiler identification is GNU 13.3.0
+2026-12-09T06:41:14.9952006Z -- Detecting C compiler ABI info
+2026-12-09T06:41:15.0750561Z -- Detecting C compiler ABI info - done
+2026-12-09T06:41:15.0887734Z -- Check for working C compiler: /usr/bin/aarch64-linux-gnu-gcc - skipped
+2026-12-09T06:41:15.0893120Z -- Detecting C compile features
+2026-12-09T06:41:15.0899708Z -- Detecting C compile features - done
+2026-12-09T06:41:15.1034558Z -- Detecting CXX compiler ABI info
+2026-12-09T06:41:15.2481211Z -- Detecting CXX compiler ABI info - done
+2026-12-09T06:41:15.2623202Z -- Check for working CXX compiler: /usr/bin/aarch64-linux-gnu-g++ - skipped
+2026-12-09T06:41:15.2627269Z -- Detecting CXX compile features
+2026-12-09T06:41:15.2634563Z -- Detecting CXX compile features - done
+2026-12-09T06:41:15.2755704Z -- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+2026-12-09T06:41:15.3369862Z -- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+2026-12-09T06:41:15.3382885Z -- Found Threads: TRUE
+2026-12-09T06:41:15.3390751Z -- Configuring done (0.6s)
+2026-12-09T06:41:15.3586914Z -- Generating done (0.0s)
+2026-12-09T06:41:15.3589036Z -- Build files have been written to: /tmp/vcport-mte-qemu
+2026-12-09T06:41:15.3925310Z [  1%] Building CXX object CMakeFiles/vc_mobile.dir/vc_mobile.cpp.o
+2026-12-09T06:41:15.3927445Z [  2%] Building CXX object CMakeFiles/vc_mobile.dir/vc_exfat.cpp.o
+2026-12-09T06:41:15.3928124Z [  4%] Building CXX object CMakeFiles/vc_mobile.dir/vc_wrap.cpp.o
+2026-12-09T06:41:15.3932729Z [  5%] Building CXX object CMakeFiles/vc_mobile.dir/vc_progress.cpp.o
+2026-12-09T06:41:15.6149922Z [  7%] Building CXX object CMakeFiles/vc_mobile.dir/vc_memtag.cpp.o
+2026-12-09T06:41:15.7290838Z [  8%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/Aescrypt.c.o
+2026-12-09T06:41:16.0400486Z [  9%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/Aeskey.c.o
+2026-12-09T06:41:16.1422163Z [ 11%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/Aestab.c.o
+2026-12-09T06:41:16.3900121Z [ 12%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/blake2s.c.o
+2026-12-09T06:41:16.5230129Z [ 14%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/SerpentFast.c.o
+2026-12-09T06:41:16.7029913Z [ 15%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/Sha2.c.o
+2026-12-09T06:41:17.1570050Z [ 16%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/Twofish.c.o
+2026-12-09T06:41:17.1960075Z [ 18%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/Whirlpool.c.o
+2026-12-09T06:41:17.3570127Z [ 19%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/Camellia.c.o
+2026-12-09T06:41:17.4670823Z [ 21%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/Streebog.c.o
+2026-12-09T06:41:17.4747804Z [ 22%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/kuznyechik.c.o
+2026-12-09T06:41:17.6660785Z [ 23%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/cpu.c.o
+2026-12-09T06:41:17.7050953Z [ 25%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/jitterentropy-base.c.o
+2026-12-09T06:41:17.7229422Z [ 26%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/Argon2/src/blake2/blake2b.c.o
+2026-12-09T06:41:17.7780337Z [ 28%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/Argon2/src/argon2.c.o
+2026-12-09T06:41:17.8740002Z [ 29%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/Argon2/src/core.c.o
+2026-12-09T06:41:17.9366565Z [ 30%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/ports/overlay/src/Crypto/Argon2/src/ref.c.o
+2026-12-09T06:41:18.0530523Z [ 32%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/Argon2/src/selftest.c.o
+2026-12-09T06:41:18.1339974Z [ 33%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/Aes_hw_armv8.c.o
+2026-12-09T06:41:18.2350248Z [ 35%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Crypto/sha256_armv8.c.o
+2026-12-09T06:41:18.3601038Z [ 36%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Volume/Cipher.cpp.o
+2026-12-09T06:41:18.4940332Z [ 38%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Volume/EncryptionAlgorithm.cpp.o
+2026-12-09T06:41:18.5313284Z [ 39%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Volume/EncryptionMode.cpp.o
+2026-12-09T06:41:20.0970111Z [ 40%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Volume/EncryptionModeXTS.cpp.o
+2026-12-09T06:41:20.6979996Z [ 42%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Volume/EncryptionTest.cpp.o
+2026-12-09T06:41:21.7959256Z [ 43%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/ports/overlay/src/Volume/EncryptionThreadPool.cpp.o
+2026-12-09T06:41:21.8680230Z [ 45%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Volume/Hash.cpp.o
+2026-12-09T06:41:22.2810155Z [ 46%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Volume/Keyfile.cpp.o
+2026-12-09T06:41:23.1200209Z [ 47%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Volume/Pkcs5Kdf.cpp.o
+2026-12-09T06:41:23.5280228Z [ 49%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Volume/Volume.cpp.o
+2026-12-09T06:41:24.1170218Z [ 50%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Volume/VolumeException.cpp.o
+2026-12-09T06:41:24.2010086Z [ 52%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/ports/overlay/src/Volume/VolumeHeader.cpp.o
+2026-12-09T06:41:24.8880257Z [ 53%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Volume/VolumeInfo.cpp.o
+2026-12-09T06:41:26.2500030Z [ 54%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Volume/VolumeLayout.cpp.o
+2026-12-09T06:41:27.0592970Z [ 56%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Volume/VolumePassword.cpp.o
+2026-12-09T06:41:27.1930268Z [ 57%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Volume/VolumePasswordCache.cpp.o
+2026-12-09T06:41:27.2180079Z [ 59%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/Buffer.cpp.o
+2026-12-09T06:41:28.0691760Z [ 60%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/Exception.cpp.o
+2026-12-09T06:41:28.1850869Z [ 61%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/Event.cpp.o
+2026-12-09T06:41:28.9370180Z [ 63%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/FileCommon.cpp.o
+2026-12-09T06:41:29.0149902Z [ 64%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/MemoryStream.cpp.o
+2026-12-09T06:41:29.8790435Z [ 66%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/Memory.cpp.o
+2026-12-09T06:41:29.9250126Z [ 67%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/Serializable.cpp.o
+2026-12-09T06:41:30.0370191Z [ 69%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/Serializer.cpp.o
+2026-12-09T06:41:30.6757272Z [ 71%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/SerializerFactory.cpp.o
+2026-12-09T06:41:30.6789995Z [ 71%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/StringConverter.cpp.o
+2026-12-09T06:41:31.1642407Z [ 73%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/TextReader.cpp.o
+2026-12-09T06:41:31.4277512Z [ 74%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/Unix/Directory.cpp.o
+2026-12-09T06:41:31.7410321Z [ 76%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/ports/overlay/src/Platform/Unix/File.cpp.o
+2026-12-09T06:41:32.0150233Z [ 77%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/Unix/FilesystemPath.cpp.o
+2026-12-09T06:41:32.4080293Z [ 78%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/Unix/Mutex.cpp.o
+2026-12-09T06:41:33.0450089Z [ 80%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/Unix/SyncEvent.cpp.o
+2026-12-09T06:41:33.0600161Z [ 81%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/Unix/SystemException.cpp.o
+2026-12-09T06:41:33.1000187Z [ 83%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/Unix/SystemInfo.cpp.o
+2026-12-09T06:41:33.1660079Z [ 84%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/Unix/SystemLog.cpp.o
+2026-12-09T06:41:33.6760214Z [ 85%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/Unix/Thread.cpp.o
+2026-12-09T06:41:33.7730368Z [ 87%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Platform/Unix/Time.cpp.o
+2026-12-09T06:41:34.0530238Z [ 88%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/ports/overlay/src/Common/Pkcs5.c.o
+2026-12-09T06:41:34.2680290Z [ 90%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Common/Crc.c.o
+2026-12-09T06:41:34.2819894Z [ 91%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Common/Endian.c.o
+2026-12-09T06:41:34.3236320Z [ 92%] Building C object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/src/Common/GfMul.c.o
+2026-12-09T06:41:34.3240930Z [ 94%] Building CXX object CMakeFiles/vc_mobile.dir/home/runner/work/Veracrypt_port/Veracrypt_port/ports/overlay/src/Common/Token.cpp.o
+2026-12-09T06:41:34.5234417Z [ 95%] Building CXX object CMakeFiles/vc_mobile.dir/vc_otg_dev.cpp.o
+2026-12-09T06:41:34.8206229Z [ 97%] Linking CXX static library libvc_mobile.a
+2026-12-09T06:41:36.2617548Z [ 97%] Built target vc_mobile
+2026-12-09T06:41:36.2688787Z [ 98%] Building CXX object CMakeFiles/vc_memtag_canary.dir/test_memtag_canary.cpp.o
+2026-12-09T06:41:36.3491205Z [100%] Linking CXX executable vc_memtag_canary
+2026-12-09T06:41:36.3788184Z [100%] Built target vc_memtag_canary
+2026-12-09T06:41:36.4581630Z [ 97%] Built target vc_mobile
+2026-12-09T06:41:36.4645596Z [ 98%] Building CXX object CMakeFiles/vc_memtag_test.dir/test_memtag_main.cpp.o
+2026-12-09T06:41:36.5737673Z [100%] Linking CXX executable vc_memtag_test
+2026-12-09T06:41:36.6033154Z [100%] Built target vc_memtag_test
+2026-12-09T06:41:36.6076957Z ##[group]canary without tagging
+2026-12-09T06:41:36.6236792Z memtag: hw=1 mode=0 ctrl=0x0
+2026-12-09T06:41:36.6237082Z MTE not active in this process.
+2026-12-09T06:41:36.6245287Z ##[endgroup]
+2026-12-09T06:41:36.6245604Z PASS  canary without tagging: MTE reported off
+2026-12-09T06:41:36.6729178Z [ 97%] Built target vc_mobile
+2026-12-09T06:41:36.6809847Z [100%] Built target vc_memtag_canary
+2026-12-09T06:41:36.6850830Z ##[group]vc_memtag_canary (MTE sync)
+2026-12-09T06:41:36.7076877Z memtag: hw=1 mode=1 ctrl=0x7fff3
+2026-12-09T06:41:36.7077427Z   use-after-free               CAUGHT (SEGV_MTESERR, sync) (child exit 42)
+2026-12-09T06:41:36.7077789Z   overflow into next granule   NOT CAUGHT (child exit 0)
+2026-12-09T06:41:36.7078065Z FAIL: MTE did not catch every planted bug.
+2026-12-09T06:41:36.7086020Z ##[endgroup]
+2026-12-09T06:41:36.7096950Z       vc_memtag_canary took 0s
+2026-12-09T06:41:36.7097400Z FAIL  vc_memtag_canary (exit 1; 139 = SIGSEGV, look for a tag fault above)
+2026-12-09T06:41:36.7097877Z FAILED: vc_memtag_canary
+2026-12-09T06:41:36.7111852Z ##[error]Process completed with exit code 1.
+2026-12-09T06:41:36.7217079Z Post job cleanup.
+2026-12-09T06:41:36.7953253Z [command]/usr/bin/git version
+2026-12-09T06:41:36.7992537Z git version 2.56.1
+2026-12-09T06:41:36.8026835Z Temporarily overriding HOME='/home/runner/work/_temp/c1abe220-588b-4414-94f0-c512afd2073d' before making global git config changes
+2026-12-09T06:41:36.8027768Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-09T06:41:36.8032697Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Veracrypt_port/Veracrypt_port
+2026-12-09T06:41:36.8073191Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-09T06:41:36.8137408Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-09T06:41:36.8388516Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-09T06:41:36.8420662Z http.https://github.com/.extraheader
+2026-12-09T06:41:36.8431809Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-12-09T06:41:36.8480890Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-09T06:41:36.8722049Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-09T06:41:36.8764967Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-09T06:41:36.9153236Z Cleaning up orphan processes
+2026-12-09T06:41:36.9481247Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
