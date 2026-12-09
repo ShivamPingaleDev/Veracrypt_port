@@ -2829,6 +2829,7 @@ struct ContentView: View {
         testing.lockSession = { lockSession() }
         testing.showVolumeProperties = { showVolumeProperties() }
         testing.runTestVectors = { runTestVectors() }
+        testing.showMemtagStatus = { status = VcMobileBridge.memtagStatusText() }
         testing.backupHeader = { backupVolumeHeader() }
         testing.changePassword = { changeVolumePassword() }
         testing.setKdf = { setHeaderKdf() }

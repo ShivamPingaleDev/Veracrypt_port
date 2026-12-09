@@ -112,12 +112,22 @@ jobs:
           python3 run_verbose.py test_phases.Phase8CiTests test_quality.PimAndSessionContractTests -v
       - name: Build production and debug APKs
         working-directory: ports/android
-        run: ./gradlew :app:assembleFossRelease :app:assembleFossDebug :app:assembleGithubRelease --no-daemon
+        run: ./gradlew :app:assembleFossRelease :app:assembleFossDebug :app:assembleGithubRelease :app:assembleFossMemtag --no-daemon
       - name: Check arm64 lib uses ARMv8 AES and SHA-256 instructions
         run: |
           export OBJDUMP="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
           for apk in ports/android/app/build/outputs/apk/foss/release/*.apk ports/android/app/build/outputs/apk/github/release/*.apk; do
             ports/scripts/check-arm-accel.sh --apk "$apk"
+          done
+      - name: Check memory tagging in the built APKs (manifest + native code)
+        run: |
+          export OBJDUMP="$ANDROID_HOME/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
+          export AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          for apk in ports/android/app/build/outputs/apk/foss/release/*.apk ports/android/app/build/outputs/apk/github/release/*.apk; do
+            ports/scripts/check-memtag.sh --release "$apk"
+          done
+          for apk in ports/android/app/build/outputs/apk/foss/memtag/*.apk; do
+            ports/scripts/check-memtag.sh --memtag "$apk"
           done
       - uses: actions/upload-artifact@v4
         with:
@@ -128,6 +138,11 @@ jobs:
         with:
           name: vcport-debug-apk
           path: ports/android/app/build/outputs/apk/foss/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vcport-memtag-apk-mte-phones-only
+          path: ports/android/app/build/outputs/apk/foss/memtag/*.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

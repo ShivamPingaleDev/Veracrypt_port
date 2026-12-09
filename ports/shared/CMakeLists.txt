@@ -84,6 +84,7 @@ add_library(vc_mobile STATIC
 	vc_exfat.cpp
 	vc_wrap.cpp
 	vc_progress.cpp
+	vc_memtag.cpp
 	${VC_CRYPTO}
 	${VC_VOLUME}
 	${VC_PLATFORM}
@@ -178,6 +179,21 @@ if(ANDROID)
 			target_compile_options(vcport PRIVATE -O2)
 		endif()
 	endif()
+	# Arm MTE stack + heap instrumentation, per the NDK "Arm Memory Tagging
+	# Extension" guide (ports/docs/mte/android-ndk-arm-mte.md). Debug only:
+	# the resulting library runs only on MTE hardware, so it never ships.
+	# -march must keep +crypto, or the ARMv8 AES/SHA paths are lost (the
+	# last -march on the command line wins).
+	option(VC_PORT_MEMTAG_STACK "Debug-only Arm MTE stack tagging build (MTE phones only)" OFF)
+	if(VC_PORT_MEMTAG_STACK AND ANDROID_ABI STREQUAL "arm64-v8a")
+		set(_vc_memtag_cflags -fsanitize=memtag -fno-omit-frame-pointer -march=armv8-a+crypto+memtag)
+		target_compile_options(vc_mobile PRIVATE ${_vc_memtag_cflags})
+		target_compile_options(vcport PRIVATE ${_vc_memtag_cflags})
+		target_compile_definitions(vc_mobile PRIVATE VC_PORT_MEMTAG_STACK=1)
+		target_link_options(vcport PRIVATE -fsanitize=memtag -fsanitize-memtag-mode=sync -march=armv8-a+crypto+memtag)
+	elseif(VC_PORT_MEMTAG_STACK)
+		message(STATUS "VC_PORT_MEMTAG_STACK: skipped for ${ANDROID_ABI} (arm64-v8a only)")
+	endif()
 elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
 	find_package(Threads REQUIRED)
 	target_link_libraries(vc_mobile PRIVATE Threads::Threads)
@@ -189,6 +205,8 @@ elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
 	endif()
 	add_executable(vc_lifecycle_test test_lifecycle_main.cpp)
 	target_link_libraries(vc_lifecycle_test PRIVATE vc_mobile Threads::Threads)
+	add_executable(vc_memtag_test test_memtag_main.cpp)
+	target_link_libraries(vc_memtag_test PRIVATE vc_mobile Threads::Threads)
 	add_executable(vc_close_race_test test_close_race_main.cpp)
 	target_link_libraries(vc_close_race_test PRIVATE vc_mobile Threads::Threads)
 	add_executable(vc_crypto_safety_test test_crypto_safety_main.cpp mobile_mocks.cpp)

@@ -240,6 +240,8 @@ class AppInterfaceSessionTest {
             "Argon2id self-test passed",
             rule.activity.testingStatus().contains("Argon2id self-test passed")
         )
+        rule.onNodeWithTag("tools_memtag_status").performScrollTo().performClick()
+        waitStatus("Memory tagging:", 5_000)
         rule.onNodeWithTag("tools_volume_properties").performScrollTo().performClick()
         rule.waitUntil(15_000) {
             val info = rule.activity.testingVolumeInfo() ?: rule.activity.testingStatus()

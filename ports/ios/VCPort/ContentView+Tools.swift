@@ -44,6 +44,8 @@ extension ContentView {
                 Button("Benchmark") { runBenchmark() }
                 Button("Test vectors") { runTestVectors() }
                     .portTag("tools_test_vectors")
+                Button("Memory tagging status") { status = VcMobileBridge.memtagStatusText() }
+                    .portTag("tools_memtag_status")
                 Text(PimEstimator.describe(kdf: createKdf, pimText: createPim))
                     .font(.caption)
                     .foregroundStyle(.secondary)

@@ -7,7 +7,8 @@ import org.junit.runners.Suite
  * One Android UI walk: 10-phase session, USB select + permission preview,
  * fake USB Open + View in app, in-app preview, then the Dec 2026 fixes
  * (NewFeaturesUiWalkTest taps Panic wipe on its own throwaway volumes) and
- * outside panic intents being ignored. Does not start Check for updates.
+ * outside panic intents being ignored, and that Android applied the
+ * manifest's MTE sync mode (MemtagStatusTest). Does not start Check for updates.
  * Not a physical OTG stick. Run both phones with ports/scripts/run-ui-walk.sh.
  */
 @RunWith(Suite::class)
@@ -18,5 +19,6 @@ import org.junit.runners.Suite
     NewFeaturesUiWalkTest::class,
     MoreCasesUiWalkTest::class,
     PanicIntentIgnoredTest::class,
+    MemtagStatusTest::class,
 )
 class UiWalkSuite
