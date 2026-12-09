@@ -463,6 +463,75 @@ static void test_full_format_fill (void)
 	}
 }
 
+/* Desktop VeraCrypt gives the backup header its own salt and writes a
+ * separate hidden-header slot at the end. A byte-identical copy of the first
+ * 128 KiB at the end would mark a container as made by VC Port. Both copies
+ * must still open to the same volume. */
+static void test_backup_header_distinct (void)
+{
+	const uint64_t host = 8ull * 1024ull * 1024ull;
+	const size_t area = 128u * 1024u;
+	const char *hiddenPw = "vcport-backup-hidden";
+	for (int withHidden = 0; withHidden < 2; ++withHidden)
+	{
+		char path[] = "/tmp/vcport-bkhdr-XXXXXX";
+		int fd = mkstemp (path);
+		expect (fd >= 0, "backup header temp file");
+		if (fd >= 0)
+			close (fd);
+		VcCreateOptions o = {};
+		o.path = path;
+		o.password = kPassword;
+		o.password_len = strlen (kPassword);
+		o.pim = kPim;
+		o.cipher = "AES";
+		o.kdf = "HMAC-SHA-512";
+		o.filesystem = "FAT";
+		o.size_bytes = host;
+		if (withHidden)
+		{
+			o.hidden_size_bytes = 2ull * 1024ull * 1024ull;
+			o.hidden_password = hiddenPw;
+			o.hidden_password_len = strlen (hiddenPw);
+			o.hidden_pim = kPim;
+		}
+		refill_entropy ();
+		expect (vc_create_volume (&o) == VC_OK, "create for backup header check");
+		std::vector<unsigned char> front = read_span (path, 0, area);
+		std::vector<unsigned char> back = read_span (path, host - area, area);
+		expect (front.size () == area && back.size () == area, "read header areas");
+		expect (memcmp (front.data (), back.data (), 64) != 0, "backup header has its own salt");
+		expect (memcmp (front.data (), back.data (), 512) != 0, "backup header bytes differ");
+		expect (memcmp (front.data () + 65536, back.data () + 65536, 512) != 0,
+			"backup hidden-header slot differs");
+
+		const char *pws[2] = { kPassword, hiddenPw };
+		for (int which = 0; which <= withHidden; ++which)
+		{
+			for (int backup = 0; backup < 2; ++backup)
+			{
+				VcOpenOptions opt = {};
+				opt.path = path;
+				opt.password = pws[which];
+				opt.password_len = strlen (pws[which]);
+				opt.pim = kPim;
+				opt.use_backup_header = backup;
+				int err = 0;
+				VcVolume *v = vc_open (&opt, &err);
+				expect (v != nullptr, backup ? "open from backup header" : "open from primary header");
+				if (!v)
+					continue;
+				/* Same master key either way: the FAT boot sector decrypts. */
+				unsigned char boot[512] = {};
+				expect (vc_read (v, 0, boot, sizeof (boot)) == VC_OK && boot[510] == 0x55 && boot[511] == 0xAA,
+					"backup and primary headers unlock the same data");
+				vc_close (v);
+			}
+		}
+		unlink (path);
+	}
+}
+
 static int write_compat_volume (const char *path)
 {
 	for (int i = 0; i < 320; ++i)
@@ -646,6 +715,7 @@ int main (int argc, char **argv)
 	expect (vc_entropy_percent () == 100, "entropy bar fills");
 	test_quick_and_full_format ();
 	test_full_format_fill ();
+	test_backup_header_distinct ();
 
 	char created[] = "/tmp/vcport-create-XXXXXX";
 	int cfd = mkstemp (created);

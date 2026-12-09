@@ -2412,7 +2412,9 @@ static int BuildHeader (
 	uint64 dataSize,
 	const VolumePassword &password,
 	int pim,
-	SecureBuffer &headerBuffer)
+	SecureBuffer &headerBuffer,
+	SecureBuffer &master,
+	bool reuseMaster = false)
 {
 	if (!ea || !kdf || dataSize < 1024ull * 1024ull)
 		return VC_ERR_ARGUMENT;
@@ -2425,12 +2427,20 @@ static int BuildHeader (
 	opt.VolumeDataStart = dataStart;
 	opt.VolumeDataSize = dataSize;
 
-	SecureBuffer master (ea->GetKeySize () * 2);
-	do
+	/* reuseMaster: same volume, second copy of its header (the backup). The
+	 * salt below is always fresh, so the two copies share no bytes, as on
+	 * desktop VeraCrypt. */
+	if (!reuseMaster)
 	{
-		if (fill_rand (master.Ptr (), master.Size ()) != 0)
-			return VC_ERR_IO;
-	} while (memcmp (master.Ptr (), master.Ptr () + master.Size () / 2, master.Size () / 2) == 0);
+		master.Allocate (ea->GetKeySize () * 2);
+		do
+		{
+			if (fill_rand (master.Ptr (), master.Size ()) != 0)
+				return VC_ERR_IO;
+		} while (memcmp (master.Ptr (), master.Ptr () + master.Size () / 2, master.Size () / 2) == 0);
+	}
+	else if (master.Size () != ea->GetKeySize () * 2)
+		return VC_ERR_ARGUMENT;
 	opt.DataKey = master;
 
 	SecureBuffer salt (VolumeHeader::GetSaltSize ());
@@ -2630,12 +2640,21 @@ int vc_create_volume (const VcCreateOptions *options)
 
 		uint64 outerDataStart = (uint64) outerLayout.GetHeaderSize () * 2;
 		uint64 outerDataSize = outerLayout.GetMaxDataSize (options->size_bytes);
+		SecureBuffer outerMaster;
 		int rc = BuildHeader (ea->GetNew (), kdf, VolumeType::Normal, outerDataStart, outerDataSize,
-			*password, options->pim, outerHeader);
+			*password, options->pim, outerHeader, outerMaster);
+		if (rc != VC_OK)
+			return rc;
+		/* Backup header: same master key, its own salt and header key. A
+		 * byte-identical copy at the end would mark the file as made here. */
+		SecureBuffer outerBackup (outerLayout.GetHeaderSize ());
+		rc = BuildHeader (ea->GetNew (), kdf, VolumeType::Normal, outerDataStart, outerDataSize,
+			*password, options->pim, outerBackup, outerMaster, true);
 		if (rc != VC_OK)
 			return rc;
 
 		SecureBuffer innerHeader (outerLayout.GetHeaderSize ());
+		SecureBuffer innerBackup (outerLayout.GetHeaderSize ());
 		uint64 hiddenDataSize = 0;
 		if (hiddenSize > 0)
 		{
@@ -2649,13 +2668,21 @@ int vc_create_volume (const VcCreateOptions *options)
 				hiddenPassword = Keyfile::ApplyListToPassword (hiddenKeys, hiddenPassword);
 			shared_ptr <Pkcs5Kdf> hiddenKdf = FindKdf (
 				options->kdf && options->kdf[0] ? options->kdf : "HMAC-SHA-512");
-			rc = BuildHeader (FindCipher (options->cipher && options->cipher[0] ? options->cipher : "AES(Twofish(Serpent))"),
+			const char *hiddenCipher = options->cipher && options->cipher[0] ? options->cipher : "AES(Twofish(Serpent))";
+			SecureBuffer hiddenMaster;
+			rc = BuildHeader (FindCipher (hiddenCipher),
 				hiddenKdf, VolumeType::Hidden, hiddenDataStart, hiddenDataSize,
-				*hiddenPassword, options->hidden_pim, innerHeader);
+				*hiddenPassword, options->hidden_pim, innerHeader, hiddenMaster);
+			if (rc != VC_OK)
+				return rc;
+			rc = BuildHeader (FindCipher (hiddenCipher),
+				hiddenKdf, VolumeType::Hidden, hiddenDataStart, hiddenDataSize,
+				*hiddenPassword, options->hidden_pim, innerBackup, hiddenMaster, true);
 			if (rc != VC_OK)
 				return rc;
 		}
-		else if (fill_rand (innerHeader.Ptr (), innerHeader.Size ()) != 0)
+		else if (fill_rand (innerHeader.Ptr (), innerHeader.Size ()) != 0
+			|| fill_rand (innerBackup.Ptr (), innerBackup.Size ()) != 0)
 			return VC_ERR_IO;
 
 		vc_progress_set (40, "Writing headers");
@@ -2665,9 +2692,9 @@ int vc_create_volume (const VcCreateOptions *options)
 		file.Write (innerHeader);
 		file.SetLength (options->size_bytes);
 		file.SeekEnd (outerLayout.GetBackupHeaderOffset ());
-		file.Write (outerHeader);
+		file.Write (outerBackup);
 		file.SeekEnd (-TC_HIDDEN_VOLUME_HEADER_OFFSET);
-		file.Write (innerHeader);
+		file.Write (innerBackup);
 		file.Close ();
 
 		vc_progress_set (70, "Formatting");
