@@ -1,0 +1,11 @@
+# vc_format_bench on claude/format-multicore dfc40ca4, Linux VM on Apple Silicon (4 vCPU), pool capped at 2 workers like phones; VC_FORMAT_FILL_THREADS sets fill threads. 512 MiB, best of 3.
+## fill threads = 2
+Serpent                     512 MiB  quick 0.05s  full 2.15s  fill 2.10s = 244 MiB/s
+AES(Twofish(Serpent))       512 MiB  quick 0.05s  full 3.20s  fill 3.15s = 163 MiB/s
+Twofish                     512 MiB  quick 0.05s  full 1.15s  fill 1.09s = 468 MiB/s
+AES                         512 MiB  quick 0.05s  full 0.29s  fill 0.24s = 2100 MiB/s
+## fill threads = 4
+Serpent                     512 MiB  quick 0.05s  full 1.59s  fill 1.54s = 332 MiB/s
+AES(Twofish(Serpent))       512 MiB  quick 0.06s  full 2.14s  fill 2.09s = 245 MiB/s
+Twofish                     512 MiB  quick 0.05s  full 0.91s  fill 0.86s = 597 MiB/s
+AES                         512 MiB  quick 0.05s  full 0.29s  fill 0.24s = 2111 MiB/s
