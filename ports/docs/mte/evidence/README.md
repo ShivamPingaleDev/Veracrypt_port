@@ -74,7 +74,28 @@ Failed runs kept:
   The check now counts stack-tag frame starts and prints the raw matches.
   https://github.com/ShivamPingaleDev/Veracrypt_port/actions/runs/48244483287/job/148099610083
 
-## 3. Not yet shown
+## 3. Android SDK emulator on the owner's Mac (2026-12-09)
+
+Result: **the emulator cannot expose MTE**, so it cannot stand in for an MTE
+phone.
+
+- Host: Apple M4. `sysctl hw.optional.arm` reports FEAT_MTE, FEAT_MTE2,
+  FEAT_MTE3 and FEAT_MTE4 all 0, so there is no hardware MTE to pass through.
+- Emulator 37.3.10.0, AVD vcport-api35 (arm64-v8a): `/proc/cpuinfo`
+  Features has no `mte`.
+- Software CPU mode (`-accel off`, `ANDROID_I_WANT_MY_TCG=yes`) with
+  `-qemu -cpu max,mte=on` or `-qemu -machine mte=on`: `Property '.mte' not
+  found`. The emulator's bundled QEMU has no MTE support.
+- `MemtagStatusTest` on that emulator: PASS on the no-MTE path. Log:
+  `VCPORT_MEMTAG abi=arm64-v8a is64=true cpuinfo_mte=false status=1, 0, 0, 1, 0
+  text=Memory tagging: not available on this phone (no Arm MTE). GWP-ASan
+  sampling still runs.` `check-mte-tombstones.sh`: no MTE crash.
+
+So the software options are the QEMU user-mode job above (upstream QEMU,
+heap tagging), or a full upstream `qemu-system-aarch64 -machine virt,mte=on`
+Android image. Hardware stays the real test.
+
+## 4. Not yet shown
 
 - A run on real MTE hardware (Pixel 8 or later, or GrapheneOS):
   `MemtagStatusTest`, the UI walk, and the memtag build.
