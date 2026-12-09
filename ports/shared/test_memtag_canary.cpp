@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <malloc.h>
 #include <unistd.h>
 
 #ifndef SEGV_MTESERR
@@ -44,12 +45,13 @@ static void overflow_into_next_granule (void)
 	volatile char *p = (volatile char *) malloc (32);
 	volatile char *q = (volatile char *) malloc (32);
 	p[0] = q[0] = 1;
-	/* The first byte after the 32-byte block is the next granule. With
+	/* The first byte after the block's usable size is the next granule. With
 	 * glibc tagging that is the next chunk's header, which stays untagged
 	 * (tag 0), so the check is deterministic. 64 bytes past landed inside
 	 * the neighbour's user data, whose random tag can match (first CI run
 	 * missed it), so it is not used. */
-	p[32] = 2;
+	size_t usable = malloc_usable_size ((void *) p);
+	p[usable] = 2;
 	free ((void *) q);
 	free ((void *) p);
 }
