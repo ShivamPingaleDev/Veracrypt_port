@@ -1,0 +1,46 @@
+# Independent check (VC Port commit 6be828e): cryptsetup reads the header; Python cryptography AES-XTS decrypts the data area; fsck.fat and mtools read it.
+# Master key lines are redacted from this log (throwaway test volume).
+$ cryptsetup --version
+cryptsetup 2.7.0 flags: UDEV BLKID KEYRING FIPS KERNEL_CAPI HW_OPAL 
+1665296ebd6fd76a46decf275cfb7b1cd695c1442d1dda0a5c79a60e012da8f9  payload.bin
+$ cryptsetup tcryptDump --veracrypt --veracrypt-pim=1  compat-FAT.hc
+VERACRYPT header information for compat-FAT.hc
+Version:       	5
+Driver req.:	1.b
+Sector size:	512
+MK offset:	131072
+PBKDF2 hash:	sha512
+Cipher chain:	aes
+Cipher mode:	xts-plain64
+MK bits:       	512
+$ cryptsetup tcryptDump --veracrypt --veracrypt-pim=1 --tcrypt-backup compat-FAT.hc
+VERACRYPT header information for compat-FAT.hc
+Version:       	5
+Driver req.:	1.b
+Sector size:	512
+MK offset:	131072
+PBKDF2 hash:	sha512
+Cipher chain:	aes
+Cipher mode:	xts-plain64
+MK bits:       	512
+$ python3 xts_decrypt.py compat-FAT.hc <master key> plain-FAT.img
+decrypted
+$ fsck.fat -n plain-FAT.img
+fsck.fat 4.2 (2021-01-31)
+plain-FAT.img: 1 files, 2930/65008 clusters
+fsck.fat exit status: 0
+$ mdir -i plain-FAT.img ::
+ Volume in drive : has no label
+ Volume Serial Number is 0000-0000
+Directory for ::/
+
+PAYLOAD  BIN   3000000 2026-12-09  17:01  PAYLOAD.BIN
+        1 file            3 000 000 bytes
+                         63 567 872 bytes free
+
+$ sha256sum of PAYLOAD.BIN read back
+1665296ebd6fd76a46decf275cfb7b1cd695c1442d1dda0a5c79a60e012da8f9  PAYLOAD.BIN
+$ cmp
+identical
+$ front 128 KiB vs back 128 KiB
+front==back: False | salt same: False | hidden slot same: False

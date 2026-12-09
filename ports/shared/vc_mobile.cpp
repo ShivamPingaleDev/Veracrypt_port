@@ -18,6 +18,7 @@
 
 /* Before VeraCrypt headers: SharedPtr.h #defines shared_ptr. */
 #include <condition_variable>
+#include <future>
 
 #include "Volume/Volume.h"
 #include "Volume/Keyfile.h"
@@ -2411,7 +2412,9 @@ static int BuildHeader (
 	uint64 dataSize,
 	const VolumePassword &password,
 	int pim,
-	SecureBuffer &headerBuffer)
+	SecureBuffer &headerBuffer,
+	SecureBuffer &master,
+	bool reuseMaster = false)
 {
 	if (!ea || !kdf || dataSize < 1024ull * 1024ull)
 		return VC_ERR_ARGUMENT;
@@ -2424,12 +2427,20 @@ static int BuildHeader (
 	opt.VolumeDataStart = dataStart;
 	opt.VolumeDataSize = dataSize;
 
-	SecureBuffer master (ea->GetKeySize () * 2);
-	do
+	/* reuseMaster: same volume, second copy of its header (the backup). The
+	 * salt below is always fresh, so the two copies share no bytes, as on
+	 * desktop VeraCrypt. */
+	if (!reuseMaster)
 	{
-		if (fill_rand (master.Ptr (), master.Size ()) != 0)
-			return VC_ERR_IO;
-	} while (memcmp (master.Ptr (), master.Ptr () + master.Size () / 2, master.Size () / 2) == 0);
+		master.Allocate (ea->GetKeySize () * 2);
+		do
+		{
+			if (fill_rand (master.Ptr (), master.Size ()) != 0)
+				return VC_ERR_IO;
+		} while (memcmp (master.Ptr (), master.Ptr () + master.Size () / 2, master.Size () / 2) == 0);
+	}
+	else if (master.Size () != ea->GetKeySize () * 2)
+		return VC_ERR_ARGUMENT;
 	opt.DataKey = master;
 
 	SecureBuffer salt (VolumeHeader::GetSaltSize ());
@@ -2445,38 +2456,98 @@ static int BuildHeader (
 	return VC_OK;
 }
 
+/* Full format, the way desktop VeraCrypt does it (Core/VolumeCreator.cpp):
+ * XTS-encrypt zeros under a throwaway random key of the volume's own cipher
+ * and write the result straight to the data area. Under the real key that
+ * area then decrypts to noise, so free space and a nested volume look the
+ * same. One cipher pass per byte, no OS RNG read per chunk, and the next
+ * chunk is encrypted while the previous one is written. The throwaway key
+ * lives only in this call and is wiped with the cipher objects. */
+static const size_t kFillChunk = 4u * 1024u * 1024u;
+
 static int format_fill_data_area (VcVolume *volume, uint64_t dataBytes, uint64_t skipStart, uint64_t skipEnd)
 {
 	if (!volume || !volume->volume || dataBytes == 0)
 		return VC_ERR_ARGUMENT;
-	const size_t chunk = 1024u * 1024u;
-	vc_bytes buf (chunk);
-	uint64_t pos = 0;
-	while (pos < dataBytes)
+	shared_ptr <Volume> vol = volume->volume;
+	const uint64_t unit = ENCRYPTION_DATA_UNIT_SIZE;
+	if (vol->GetSectorSize () != unit || dataBytes > vol->GetSize () || dataBytes % unit != 0)
+		return VC_ERR_ARGUMENT;
+	shared_ptr <File> file = vol->GetFile ();
+	shared_ptr <VeraCrypt::EncryptionAlgorithm> volumeEa = vol->GetEncryptionAlgorithm ();
+	if (!file || !volumeEa)
+		return VC_ERR_FORMAT;
+	const uint64_t dataOffset = vol->GetLayout ()->GetDataOffset (vol->GetHostSize ());
+	if (dataOffset == 0 || dataOffset % unit != 0)
+		return VC_ERR_FORMAT;
+
+	shared_ptr <VeraCrypt::EncryptionAlgorithm> ea = volumeEa->GetNew ();
 	{
-		uint64_t end = pos + std::min<uint64_t> (chunk, dataBytes - pos);
-		if (skipEnd > skipStart && pos >= skipStart && end <= skipEnd)
+		const size_t keySize = ea->GetKeySize ();
+		SecureBuffer key (keySize * 2);
+		do
 		{
-			pos = end;
-			continue;
-		}
-		if (skipEnd > skipStart && pos < skipEnd && end > skipStart)
+			if (fill_rand (key.Ptr (), key.Size ()) != 0)
+				return VC_ERR_IO;
+		} while (memcmp (key.Ptr (), key.Ptr () + keySize, keySize) == 0);
+		ea->SetKey (ConstBufferPtr (key.Ptr (), keySize));
+		shared_ptr <EncryptionMode> mode (new EncryptionModeXTS ());
+		mode->SetKey (ConstBufferPtr (key.Ptr () + keySize, keySize));
+		ea->SetMode (mode);
+	}
+
+	/* bufs outlive pending, so an early return still joins the write
+	 * before its buffer is freed. */
+	SecureBuffer buf0 (kFillChunk), buf1 (kFillChunk);
+	SecureBuffer *bufs[2] = { &buf0, &buf1 };
+	std::future <void> pending;
+	int which = 0;
+	uint64_t pos = 0;
+	try
+	{
+		while (pos < dataBytes)
 		{
-			if (pos < skipStart)
-				end = skipStart;
-			else
+			if (vc_cancel_requested (volume))
+				return VC_ERR_IO;
+			uint64_t end = pos + std::min<uint64_t> (kFillChunk, dataBytes - pos);
+			if (skipEnd > skipStart && pos >= skipStart && end <= skipEnd)
 			{
-				pos = skipEnd;
+				pos = end;
 				continue;
 			}
+			if (skipEnd > skipStart && pos < skipEnd && end > skipStart)
+			{
+				if (pos < skipStart)
+					end = skipStart;
+				else
+				{
+					pos = skipEnd;
+					continue;
+				}
+			}
+			const size_t len = (size_t) (end - pos);
+			if (len % unit != 0)
+				return VC_ERR_ARGUMENT;
+			const uint64_t hostOffset = dataOffset + pos;
+			uint8 *buf = bufs[which]->Ptr ();
+			memset (buf, 0, len);
+			ea->EncryptSectors (buf, hostOffset / unit, len / unit, unit);
+			if (pending.valid ())
+				pending.get ();
+			pending = std::async (std::launch::async, [file, buf, len, hostOffset] ()
+			{
+				file->WriteAt (ConstBufferPtr (buf, len), hostOffset);
+			});
+			which ^= 1;
+			pos = end;
+			vc_progress_tick ((int) ((pos * 100ull) / dataBytes), "Full format");
 		}
-		size_t len = (size_t) (end - pos);
-		if (fill_rand (buf.data (), len) != 0)
-			return VC_ERR_IO;
-		if (vc_write (volume, pos, buf.data (), len) != VC_OK)
-			return VC_ERR_IO;
-		pos = end;
-		vc_progress_tick ((int) ((pos * 100ull) / dataBytes), "Full format");
+		if (pending.valid ())
+			pending.get ();
+	}
+	catch (...)
+	{
+		return VC_ERR_IO;
 	}
 	return VC_OK;
 }
@@ -2569,12 +2640,21 @@ int vc_create_volume (const VcCreateOptions *options)
 
 		uint64 outerDataStart = (uint64) outerLayout.GetHeaderSize () * 2;
 		uint64 outerDataSize = outerLayout.GetMaxDataSize (options->size_bytes);
+		SecureBuffer outerMaster;
 		int rc = BuildHeader (ea->GetNew (), kdf, VolumeType::Normal, outerDataStart, outerDataSize,
-			*password, options->pim, outerHeader);
+			*password, options->pim, outerHeader, outerMaster);
+		if (rc != VC_OK)
+			return rc;
+		/* Backup header: same master key, its own salt and header key. A
+		 * byte-identical copy at the end would mark the file as made here. */
+		SecureBuffer outerBackup (outerLayout.GetHeaderSize ());
+		rc = BuildHeader (ea->GetNew (), kdf, VolumeType::Normal, outerDataStart, outerDataSize,
+			*password, options->pim, outerBackup, outerMaster, true);
 		if (rc != VC_OK)
 			return rc;
 
 		SecureBuffer innerHeader (outerLayout.GetHeaderSize ());
+		SecureBuffer innerBackup (outerLayout.GetHeaderSize ());
 		uint64 hiddenDataSize = 0;
 		if (hiddenSize > 0)
 		{
@@ -2588,13 +2668,21 @@ int vc_create_volume (const VcCreateOptions *options)
 				hiddenPassword = Keyfile::ApplyListToPassword (hiddenKeys, hiddenPassword);
 			shared_ptr <Pkcs5Kdf> hiddenKdf = FindKdf (
 				options->kdf && options->kdf[0] ? options->kdf : "HMAC-SHA-512");
-			rc = BuildHeader (FindCipher (options->cipher && options->cipher[0] ? options->cipher : "AES(Twofish(Serpent))"),
+			const char *hiddenCipher = options->cipher && options->cipher[0] ? options->cipher : "AES(Twofish(Serpent))";
+			SecureBuffer hiddenMaster;
+			rc = BuildHeader (FindCipher (hiddenCipher),
 				hiddenKdf, VolumeType::Hidden, hiddenDataStart, hiddenDataSize,
-				*hiddenPassword, options->hidden_pim, innerHeader);
+				*hiddenPassword, options->hidden_pim, innerHeader, hiddenMaster);
+			if (rc != VC_OK)
+				return rc;
+			rc = BuildHeader (FindCipher (hiddenCipher),
+				hiddenKdf, VolumeType::Hidden, hiddenDataStart, hiddenDataSize,
+				*hiddenPassword, options->hidden_pim, innerBackup, hiddenMaster, true);
 			if (rc != VC_OK)
 				return rc;
 		}
-		else if (fill_rand (innerHeader.Ptr (), innerHeader.Size ()) != 0)
+		else if (fill_rand (innerHeader.Ptr (), innerHeader.Size ()) != 0
+			|| fill_rand (innerBackup.Ptr (), innerBackup.Size ()) != 0)
 			return VC_ERR_IO;
 
 		vc_progress_set (40, "Writing headers");
@@ -2604,9 +2692,9 @@ int vc_create_volume (const VcCreateOptions *options)
 		file.Write (innerHeader);
 		file.SetLength (options->size_bytes);
 		file.SeekEnd (outerLayout.GetBackupHeaderOffset ());
-		file.Write (outerHeader);
+		file.Write (outerBackup);
 		file.SeekEnd (-TC_HIDDEN_VOLUME_HEADER_OFFSET);
-		file.Write (innerHeader);
+		file.Write (innerBackup);
 		file.Close ();
 
 		vc_progress_set (70, "Formatting");

@@ -1,0 +1,29 @@
+# dieharder rgb_lagged_sum (-d 203). Small files re-read many times fail; reference OpenSSL AES-XTS fails the same way; 4 GiB samples read once pass.
+== s_zero_ct.bin (207618048 bytes), lag 8
+# The file file_input_raw was rewound 17 times
+      rgb_lagged_sum|   8|   1000000|     100|0.00000000|  FAILED  
+== ref_xts_zero.bin (207618048 bytes), lag 8
+# The file file_input_raw was rewound 17 times
+      rgb_lagged_sum|   8|   1000000|     100|0.00000045|  FAILED  
+== urand_ctrl.bin (207618048 bytes), lag 8
+# The file file_input_raw was rewound 17 times
+      rgb_lagged_sum|   8|   1000000|     100|0.00011925|   WEAK   
+== z4_ct.bin (VC Port AES zero-file ciphertext, 4087349248 bytes)
+      rgb_lagged_sum|   1|   1000000|     100|0.94272532|  PASSED  
+      rgb_lagged_sum|   2|   1000000|     100|0.43859010|  PASSED  
+      rgb_lagged_sum|   5|   1000000|     100|0.94919573|  PASSED  
+      rgb_lagged_sum|   7|   1000000|     100|0.23177610|  PASSED  
+      rgb_lagged_sum|   8|   1000000|     100|0.07901483|  PASSED  
+      rgb_lagged_sum|   9|   1000000|      90|0.97479103|  PASSED  
+# The file file_input_raw was rewound 1 times
+      rgb_lagged_sum|  15|   1000000|      62|0.68509963|  PASSED  
+# The file file_input_raw was rewound 1 times
+      rgb_lagged_sum|  17|   1000000|      55|0.95366051|  PASSED  
+# The file file_input_raw was rewound 1 times
+      rgb_lagged_sum|  21|   1000000|      45|0.77726738|  PASSED  
+# The file file_input_raw was rewound 1 times
+      rgb_lagged_sum|  23|   1000000|      41|0.47170697|  PASSED  
+# The file file_input_raw was rewound 1 times
+      rgb_lagged_sum|  26|   1000000|      37|0.29534367|  PASSED  
+== c4_ct.bin (VC Port AES(Twofish(Serpent)) zero-file ciphertext, 4087349248 bytes)
+      rgb_lagged_sum|  27|   1000000|      35|0.98754590|  PASSED  

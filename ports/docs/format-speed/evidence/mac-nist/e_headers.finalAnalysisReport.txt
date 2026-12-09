@@ -1,0 +1,208 @@
+------------------------------------------------------------------------------
+RESULTS FOR THE UNIFORMITY OF P-VALUES AND THE PROPORTION OF PASSING SEQUENCES
+------------------------------------------------------------------------------
+   generator is </private/tmp/claude-501/s/368405883143/scratchpad/samp/e_headers.bin>
+------------------------------------------------------------------------------
+ C1  C2  C3  C4  C5  C6  C7  C8  C9 C10  P-VALUE  PROPORTION  STATISTICAL TEST
+------------------------------------------------------------------------------
+  1   1   0   0   0   2   1   1   0   1     ----       7/7       Frequency
+  2   0   1   0   2   1   1   0   0   0     ----       7/7       BlockFrequency
+  1   0   1   0   1   1   0   0   0   3     ----       7/7       CumulativeSums
+  1   1   0   0   0   1   1   1   1   1     ----       7/7       CumulativeSums
+  2   1   0   0   1   0   2   0   1   0     ----       7/7       Runs
+  0   1   0   0   1   0   3   1   1   0     ----       7/7       LongestRun
+  0   0   1   0   1   1   0   1   1   2     ----       7/7       Rank
+  0   0   2   1   0   2   0   0   0   2     ----       7/7       FFT
+  0   0   1   2   0   1   0   1   2   0     ----       7/7       NonOverlappingTemplate
+  0   1   0   1   1   0   0   0   2   2     ----       7/7       NonOverlappingTemplate
+  0   1   1   0   0   0   4   1   0   0     ----       7/7       NonOverlappingTemplate
+  1   1   0   0   1   0   1   1   0   2     ----       7/7       NonOverlappingTemplate
+  0   0   2   0   3   0   1   1   0   0     ----       7/7       NonOverlappingTemplate
+  0   2   1   0   1   1   0   1   0   1     ----       7/7       NonOverlappingTemplate
+  0   1   0   0   2   1   0   2   0   1     ----       7/7       NonOverlappingTemplate
+  1   2   1   0   0   0   0   1   2   0     ----       7/7       NonOverlappingTemplate
+  2   3   0   0   0   1   0   0   0   1     ----       6/7       NonOverlappingTemplate
+  0   0   3   2   0   0   2   0   0   0     ----       7/7       NonOverlappingTemplate
+  1   0   0   1   1   0   0   1   2   1     ----       7/7       NonOverlappingTemplate
+  0   2   1   1   0   0   3   0   0   0     ----       7/7       NonOverlappingTemplate
+  2   0   1   1   0   0   1   1   1   0     ----       7/7       NonOverlappingTemplate
+  0   0   2   1   0   1   1   1   0   1     ----       7/7       NonOverlappingTemplate
+  1   0   0   1   0   1   0   0   2   2     ----       7/7       NonOverlappingTemplate
+  1   0   1   1   1   0   2   0   0   1     ----       6/7       NonOverlappingTemplate
+  1   0   0   2   0   2   0   2   0   0     ----       7/7       NonOverlappingTemplate
+  0   0   0   1   1   4   0   0   1   0     ----       7/7       NonOverlappingTemplate
+  1   0   0   1   0   1   2   1   1   0     ----       7/7       NonOverlappingTemplate
+  1   0   0   2   1   1   2   0   0   0     ----       7/7       NonOverlappingTemplate
+  2   1   0   1   1   1   1   0   0   0     ----       7/7       NonOverlappingTemplate
+  1   1   0   0   1   2   0   0   0   2     ----       7/7       NonOverlappingTemplate
+  0   1   0   1   2   1   0   0   2   0     ----       7/7       NonOverlappingTemplate
+  0   2   0   1   1   1   1   1   0   0     ----       7/7       NonOverlappingTemplate
+  2   1   2   0   0   0   0   1   1   0     ----       7/7       NonOverlappingTemplate
+  1   0   0   0   2   1   0   1   1   1     ----       7/7       NonOverlappingTemplate
+  3   0   0   0   1   2   1   0   0   0     ----       7/7       NonOverlappingTemplate
+  0   0   0   1   4   0   1   0   1   0     ----       7/7       NonOverlappingTemplate
+  0   2   1   0   1   1   1   1   0   0     ----       7/7       NonOverlappingTemplate
+  2   0   1   1   0   0   0   2   0   1     ----       7/7       NonOverlappingTemplate
+  0   0   0   0   1   2   1   1   2   0     ----       7/7       NonOverlappingTemplate
+  0   1   0   2   1   1   0   1   0   1     ----       7/7       NonOverlappingTemplate
+  2   1   0   1   1   1   0   1   0   0     ----       6/7       NonOverlappingTemplate
+  2   2   0   0   0   1   1   0   1   0     ----       7/7       NonOverlappingTemplate
+  1   1   0   0   1   0   0   0   0   4     ----       7/7       NonOverlappingTemplate
+  1   0   1   0   1   0   1   1   2   0     ----       7/7       NonOverlappingTemplate
+  0   0   2   1   1   0   0   1   1   1     ----       7/7       NonOverlappingTemplate
+  1   3   1   0   0   0   0   0   2   0     ----       7/7       NonOverlappingTemplate
+  4   0   1   0   1   0   0   0   0   1     ----       7/7       NonOverlappingTemplate
+  1   0   0   1   1   1   0   1   0   2     ----       7/7       NonOverlappingTemplate
+  1   0   0   1   0   3   1   1   0   0     ----       7/7       NonOverlappingTemplate
+  1   1   3   0   1   0   1   0   0   0     ----       7/7       NonOverlappingTemplate
+  1   0   3   0   1   1   0   1   0   0     ----       7/7       NonOverlappingTemplate
+  0   1   0   0   2   0   0   3   0   1     ----       7/7       NonOverlappingTemplate
+  1   0   2   0   0   1   0   2   1   0     ----       7/7       NonOverlappingTemplate
+  3   0   0   0   1   0   0   0   1   2     ----       7/7       NonOverlappingTemplate
+  0   1   0   1   1   1   0   1   0   2     ----       7/7       NonOverlappingTemplate
+  2   1   0   1   0   0   0   1   1   1     ----       6/7       NonOverlappingTemplate
+  0   1   3   0   0   0   0   2   1   0     ----       7/7       NonOverlappingTemplate
+  1   2   1   0   1   0   0   1   0   1     ----       6/7       NonOverlappingTemplate
+  0   0   1   1   1   0   0   1   1   2     ----       7/7       NonOverlappingTemplate
+  2   0   0   1   0   1   1   2   0   0     ----       7/7       NonOverlappingTemplate
+  1   2   1   1   0   0   0   2   0   0     ----       7/7       NonOverlappingTemplate
+  0   0   1   1   0   1   2   0   2   0     ----       7/7       NonOverlappingTemplate
+  0   0   1   0   2   0   4   0   0   0     ----       7/7       NonOverlappingTemplate
+  0   2   1   1   0   0   0   1   0   2     ----       7/7       NonOverlappingTemplate
+  1   2   0   1   1   0   0   1   0   1     ----       7/7       NonOverlappingTemplate
+  2   0   1   1   1   0   0   0   0   2     ----       7/7       NonOverlappingTemplate
+  0   1   1   1   0   0   2   0   0   2     ----       7/7       NonOverlappingTemplate
+  0   1   1   0   1   1   2   0   0   1     ----       7/7       NonOverlappingTemplate
+  1   0   2   0   1   0   1   1   0   1     ----       7/7       NonOverlappingTemplate
+  1   0   2   2   0   1   0   0   0   1     ----       7/7       NonOverlappingTemplate
+  0   1   1   0   3   0   0   0   1   1     ----       7/7       NonOverlappingTemplate
+  2   0   0   1   2   0   1   0   1   0     ----       7/7       NonOverlappingTemplate
+  0   0   0   1   0   0   2   3   0   1     ----       7/7       NonOverlappingTemplate
+  0   2   0   2   1   0   0   1   0   1     ----       7/7       NonOverlappingTemplate
+  1   1   0   1   0   2   1   1   0   0     ----       7/7       NonOverlappingTemplate
+  1   1   0   0   2   1   0   0   1   1     ----       7/7       NonOverlappingTemplate
+  2   1   0   2   2   0   0   0   0   0     ----       7/7       NonOverlappingTemplate
+  1   1   0   1   0   1   1   1   1   0     ----       7/7       NonOverlappingTemplate
+  1   0   2   1   0   2   1   0   0   0     ----       7/7       NonOverlappingTemplate
+  0   2   0   0   1   0   2   2   0   0     ----       7/7       NonOverlappingTemplate
+  3   2   0   0   0   1   0   0   1   0     ----       7/7       NonOverlappingTemplate
+  0   1   0   1   0   1   1   1   1   1     ----       7/7       NonOverlappingTemplate
+  0   0   1   2   0   1   0   1   2   0     ----       7/7       NonOverlappingTemplate
+  0   1   0   1   1   0   1   2   1   0     ----       7/7       NonOverlappingTemplate
+  1   1   3   0   0   0   1   1   0   0     ----       7/7       NonOverlappingTemplate
+  1   1   0   1   1   1   0   1   0   1     ----       7/7       NonOverlappingTemplate
+  0   1   1   1   1   1   0   0   0   2     ----       7/7       NonOverlappingTemplate
+  2   2   1   0   0   0   1   0   1   0     ----       6/7       NonOverlappingTemplate
+  1   0   1   0   3   0   1   0   1   0     ----       7/7       NonOverlappingTemplate
+  1   1   1   0   0   0   1   0   1   2     ----       7/7       NonOverlappingTemplate
+  1   1   0   3   0   1   0   0   0   1     ----       7/7       NonOverlappingTemplate
+  0   1   2   1   1   0   1   0   1   0     ----       7/7       NonOverlappingTemplate
+  1   1   1   0   0   0   2   1   1   0     ----       7/7       NonOverlappingTemplate
+  1   2   1   0   1   1   0   1   0   0     ----       7/7       NonOverlappingTemplate
+  2   0   1   0   1   1   0   0   1   1     ----       6/7       NonOverlappingTemplate
+  0   1   0   0   1   2   0   1   1   1     ----       7/7       NonOverlappingTemplate
+  3   1   1   0   0   1   0   0   1   0     ----       7/7       NonOverlappingTemplate
+  0   1   0   1   0   1   0   0   2   2     ----       7/7       NonOverlappingTemplate
+  0   1   0   0   1   1   0   2   1   1     ----       7/7       NonOverlappingTemplate
+  1   0   0   1   0   2   0   1   1   1     ----       7/7       NonOverlappingTemplate
+  1   0   1   0   1   2   1   1   0   0     ----       6/7       NonOverlappingTemplate
+  1   1   2   0   2   0   1   0   0   0     ----       7/7       NonOverlappingTemplate
+  0   3   0   3   0   0   0   0   0   1     ----       7/7       NonOverlappingTemplate
+  1   0   0   1   1   2   0   1   1   0     ----       7/7       NonOverlappingTemplate
+  0   2   0   0   0   2   0   1   1   1     ----       7/7       NonOverlappingTemplate
+  0   2   2   1   0   0   0   0   1   1     ----       7/7       NonOverlappingTemplate
+  1   0   2   1   0   1   1   0   0   1     ----       7/7       NonOverlappingTemplate
+  0   0   0   2   1   0   0   0   1   3     ----       7/7       NonOverlappingTemplate
+  0   1   1   0   1   2   2   0   0   0     ----       7/7       NonOverlappingTemplate
+  1   0   1   1   1   0   1   1   0   1     ----       7/7       NonOverlappingTemplate
+  0   0   1   0   1   3   2   0   0   0     ----       7/7       NonOverlappingTemplate
+  1   0   1   0   1   1   1   1   1   0     ----       7/7       NonOverlappingTemplate
+  0   0   2   0   1   0   2   2   0   0     ----       7/7       NonOverlappingTemplate
+  0   1   2   0   0   2   1   0   1   0     ----       7/7       NonOverlappingTemplate
+  0   2   0   1   1   2   0   0   1   0     ----       7/7       NonOverlappingTemplate
+  0   1   2   0   1   0   2   1   0   0     ----       7/7       NonOverlappingTemplate
+  0   0   0   0   2   1   0   0   1   3     ----       7/7       NonOverlappingTemplate
+  1   0   1   0   1   2   2   0   0   0     ----       7/7       NonOverlappingTemplate
+  1   0   1   1   1   1   0   1   1   0     ----       7/7       NonOverlappingTemplate
+  0   2   1   2   0   0   0   0   1   1     ----       7/7       NonOverlappingTemplate
+  0   0   1   2   0   2   0   0   1   1     ----       7/7       NonOverlappingTemplate
+  0   0   2   0   1   1   0   2   0   1     ----       7/7       NonOverlappingTemplate
+  0   0   0   0   1   2   1   2   0   1     ----       7/7       NonOverlappingTemplate
+  3   1   1   0   0   0   0   0   2   0     ----       7/7       NonOverlappingTemplate
+  0   1   1   1   1   0   0   2   0   1     ----       7/7       NonOverlappingTemplate
+  1   1   1   0   0   0   1   2   1   0     ----       7/7       NonOverlappingTemplate
+  0   2   1   0   1   0   2   1   0   0     ----       7/7       NonOverlappingTemplate
+  0   1   0   1   2   0   0   0   2   1     ----       7/7       NonOverlappingTemplate
+  1   0   1   1   0   0   1   1   1   1     ----       7/7       NonOverlappingTemplate
+  0   1   0   0   1   1   0   1   3   0     ----       7/7       NonOverlappingTemplate
+  1   0   2   0   1   0   0   1   0   2     ----       7/7       NonOverlappingTemplate
+  3   0   1   0   0   1   1   0   0   1     ----       7/7       NonOverlappingTemplate
+  0   2   1   0   0   1   0   2   0   1     ----       7/7       NonOverlappingTemplate
+  1   1   1   1   1   0   0   0   1   1     ----       7/7       NonOverlappingTemplate
+  0   0   2   1   1   1   0   1   0   1     ----       7/7       NonOverlappingTemplate
+  0   1   0   1   0   3   0   1   1   0     ----       7/7       NonOverlappingTemplate
+  0   2   0   0   1   0   1   1   1   1     ----       7/7       NonOverlappingTemplate
+  0   1   1   0   1   1   1   0   1   1     ----       7/7       NonOverlappingTemplate
+  0   0   1   0   0   1   4   1   0   0     ----       7/7       NonOverlappingTemplate
+  0   2   1   1   1   1   0   0   1   0     ----       7/7       NonOverlappingTemplate
+  0   1   0   1   1   1   0   1   1   1     ----       7/7       NonOverlappingTemplate
+  1   1   2   0   1   0   0   0   0   2     ----       7/7       NonOverlappingTemplate
+  0   1   0   1   0   1   0   2   2   0     ----       7/7       NonOverlappingTemplate
+  1   0   0   1   1   1   1   0   0   2     ----       7/7       NonOverlappingTemplate
+  1   0   1   2   1   2   0   0   0   0     ----       7/7       NonOverlappingTemplate
+  0   1   2   2   0   0   0   1   1   0     ----       7/7       NonOverlappingTemplate
+  0   2   1   1   1   0   0   1   1   0     ----       7/7       NonOverlappingTemplate
+  1   0   0   0   1   2   2   0   1   0     ----       6/7       NonOverlappingTemplate
+  1   0   1   1   1   0   0   0   2   1     ----       7/7       NonOverlappingTemplate
+  0   0   0   1   2   0   3   0   1   0     ----       7/7       NonOverlappingTemplate
+  0   0   1   1   2   1   0   0   0   2     ----       7/7       NonOverlappingTemplate
+  0   1   0   1   0   2   0   0   2   1     ----       7/7       NonOverlappingTemplate
+  0   0   0   2   0   3   0   1   0   1     ----       7/7       NonOverlappingTemplate
+  1   0   0   1   2   0   1   0   1   1     ----       7/7       NonOverlappingTemplate
+  1   0   1   2   0   1   0   1   1   0     ----       7/7       NonOverlappingTemplate
+  0   1   0   1   0   1   1   1   1   1     ----       7/7       NonOverlappingTemplate
+  0   1   0   2   1   1   0   0   0   2     ----       7/7       OverlappingTemplate
+  0   0   4   0   0   0   0   2   1   0     ----       7/7       Universal
+  0   1   0   0   0   1   1   1   3   0     ----       7/7       ApproximateEntropy
+  1   0   0   1   0   0   0   2   1   0     ----       5/5       RandomExcursions
+  0   0   0   0   1   1   1   1   1   0     ----       5/5       RandomExcursions
+  1   0   0   1   0   1   0   2   0   0     ----       5/5       RandomExcursions
+  2   0   0   0   1   0   1   1   0   0     ----       5/5       RandomExcursions
+  0   0   0   1   1   1   1   1   0   0     ----       5/5       RandomExcursions
+  0   0   1   0   2   0   0   0   1   1     ----       5/5       RandomExcursions
+  0   0   0   0   0   1   0   0   1   3     ----       5/5       RandomExcursions
+  1   0   0   0   1   1   1   0   0   1     ----       5/5       RandomExcursions
+  0   1   0   2   1   0   0   1   0   0     ----       5/5       RandomExcursionsVariant
+  0   0   1   1   1   1   1   0   0   0     ----       5/5       RandomExcursionsVariant
+  0   0   1   0   0   4   0   0   0   0     ----       5/5       RandomExcursionsVariant
+  0   1   0   0   1   2   0   1   0   0     ----       5/5       RandomExcursionsVariant
+  0   1   1   0   1   0   0   1   0   1     ----       5/5       RandomExcursionsVariant
+  1   0   0   2   0   0   0   0   1   1     ----       5/5       RandomExcursionsVariant
+  1   0   0   1   0   1   0   0   1   1     ----       5/5       RandomExcursionsVariant
+  1   0   1   0   0   0   1   0   1   1     ----       5/5       RandomExcursionsVariant
+  1   1   0   0   0   0   1   1   0   1     ----       5/5       RandomExcursionsVariant
+  0   0   2   1   0   0   0   1   0   1     ----       5/5       RandomExcursionsVariant
+  0   0   2   0   0   0   1   1   1   0     ----       5/5       RandomExcursionsVariant
+  0   1   0   1   0   1   1   1   0   0     ----       5/5       RandomExcursionsVariant
+  0   0   2   1   2   0   0   0   0   0     ----       5/5       RandomExcursionsVariant
+  0   0   3   1   0   1   0   0   0   0     ----       5/5       RandomExcursionsVariant
+  0   0   3   0   0   0   1   1   0   0     ----       5/5       RandomExcursionsVariant
+  0   0   1   2   0   0   0   1   1   0     ----       5/5       RandomExcursionsVariant
+  0   0   2   0   0   1   0   1   1   0     ----       5/5       RandomExcursionsVariant
+  0   1   1   0   1   0   0   1   1   0     ----       5/5       RandomExcursionsVariant
+  1   1   1   0   0   0   1   2   1   0     ----       7/7       Serial
+  1   1   1   1   1   1   0   0   1   0     ----       7/7       Serial
+  0   0   0   1   1   0   1   2   0   2     ----       7/7       LinearComplexity
+
+
+- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+The minimum pass rate for each statistical test with the exception of the
+random excursion (variant) test is approximately = 6 for a
+sample size = 7 binary sequences.
+
+The minimum pass rate for the random excursion (variant) test
+is approximately = 4 for a sample size = 5 binary sequences.
+
+For further guidelines construct a probability table using the MAPLE program
+provided in the addendum section of the documentation.
+- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
