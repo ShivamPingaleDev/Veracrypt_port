@@ -65,13 +65,20 @@ if [ -z "$OD" ]; then
 fi
 [ -z "$OD" ] && OD="llvm-objdump"
 "$OD" -d --mattr=+mte,+crypto "$SO" > "$TMP/dis.txt"
-tags="$(grep -cE '[[:space:]](irg|stg|st2g|stzg|stz2g|addg|subg)[[:space:]]' "$TMP/dis.txt" || true)"
+# Stack tagging always starts a frame with "irg xN, sp" (random tag for the
+# frame). Count that signature; a lone stg/addg can be a constant pool word
+# decoded as code, which is why the raw matches are printed too.
+grep -E '[[:space:]](irg|stg|st2g|stzg|stz2g|addg|subg)[[:space:]]' "$TMP/dis.txt" > "$TMP/mte.txt" || true
+tags="$(wc -l < "$TMP/mte.txt" | tr -d ' ')"
+frames="$(grep -cE '[[:space:]]irg[[:space:]]+x[0-9]+, sp' "$TMP/mte.txt" || true)"
+echo "      MTE-encoded instructions: $tags, stack-tag frame starts (irg xN, sp): $frames"
+head -5 "$TMP/mte.txt" | sed 's/^/      /'
 if [ "$MODE" = "--release" ]; then
-	if [ "$tags" -eq 0 ]; then echo "OK    no stack tagging instructions in release libvcport.so"
-	else echo "FAIL  release libvcport.so has $tags MTE tagging instructions (memtag build leaked into release)"; fail=1; fi
+	if [ "$frames" -eq 0 ]; then echo "OK    no stack tagging (no irg xN, sp) in release libvcport.so"
+	else echo "FAIL  release libvcport.so has $frames stack-tagged frames (memtag build leaked into release)"; fail=1; fi
 else
-	if [ "$tags" -gt 0 ]; then echo "OK    $tags MTE stack tagging instructions in libvcport.so"
-	else echo "FAIL  memtag build has no MTE tagging instructions"; fail=1; fi
+	if [ "$frames" -gt 0 ]; then echo "OK    $frames stack-tagged frames in libvcport.so"
+	else echo "FAIL  memtag build has no stack-tagged frames"; fail=1; fi
 	OBJDUMP="$OD" "$HERE/check-arm-accel.sh" "$SO" || fail=1
 fi
 exit "$fail"
