@@ -16,6 +16,7 @@
 #include "Volume/VolumePassword.h"
 #include "Platform/File.h"
 
+#include <algorithm>
 #include <fcntl.h>
 #include <cstdio>
 #include <cstring>
@@ -317,6 +318,151 @@ static void test_quick_and_full_format (void)
 	unlink (nestFull);
 }
 
+/* Looks like noise: no all-zero 512-byte sector, no repeated 16-byte block
+ * (XTS of zeros under one key would repeat if the tweak were stuck), and a
+ * byte histogram a chi-square test (255 df) does not reject. 400 is far past
+ * the 1e-6 tail (about 341), so a pass is not luck and a fail is real. */
+static bool looks_like_noise (const std::vector<unsigned char> &d, const char *what)
+{
+	if (d.size () < 512 || d.size () % 512 != 0)
+		return false;
+	for (size_t s = 0; s < d.size (); s += 512)
+	{
+		bool zero = true;
+		for (size_t i = 0; i < 512 && zero; ++i)
+			zero = d[s + i] == 0;
+		if (zero)
+		{
+			fprintf (stderr, "%s: zero sector at %zu\n", what, s);
+			return false;
+		}
+	}
+	std::vector<std::string> blocks;
+	blocks.reserve (d.size () / 16);
+	for (size_t i = 0; i + 16 <= d.size (); i += 16)
+		blocks.emplace_back ((const char *) &d[i], 16);
+	std::sort (blocks.begin (), blocks.end ());
+	if (std::adjacent_find (blocks.begin (), blocks.end ()) != blocks.end ())
+	{
+		fprintf (stderr, "%s: repeated 16-byte block\n", what);
+		return false;
+	}
+	double count[256] = {};
+	for (unsigned char c : d)
+		count[c] += 1;
+	const double e = (double) d.size () / 256.0;
+	double chi = 0;
+	for (int i = 0; i < 256; ++i)
+		chi += (count[i] - e) * (count[i] - e) / e;
+	if (chi > 400.0)
+	{
+		fprintf (stderr, "%s: chi-square %.1f\n", what, chi);
+		return false;
+	}
+	return true;
+}
+
+static std::vector<unsigned char> read_span (const char *path, uint64_t off, size_t n)
+{
+	std::vector<unsigned char> buf (n);
+	FILE *f = fopen (path, "rb");
+	if (!f || fseeko (f, (off_t) off, SEEK_SET) != 0 || fread (buf.data (), 1, n, f) != n)
+		buf.clear ();
+	if (f)
+		fclose (f);
+	return buf;
+}
+
+/* Full format writes the desktop-style fill (zeros encrypted under a
+ * throwaway key). It must be noise on disk, noise under the real key, fresh
+ * per volume, cover the data area up to the backup headers, and leave a
+ * working filesystem and backup header. */
+static void test_full_format_fill (void)
+{
+	const uint64_t host = 16ull * 1024ull * 1024ull;
+	const uint64_t header = 128ull * 1024ull; /* V2 header + hidden header slot */
+	const uint64_t skipFs = 1024ull * 1024ull; /* FAT metadata of a 16 MiB volume */
+	const char *ciphers[] = { "AES", "Serpent(AES)", "AES(Twofish(Serpent))" };
+	for (const char *cipher : ciphers)
+	{
+		char a[] = "/tmp/vcport-fill-a-XXXXXX";
+		char b[] = "/tmp/vcport-fill-b-XXXXXX";
+		int fa = mkstemp (a);
+		int fb = mkstemp (b);
+		expect (fa >= 0 && fb >= 0, "fill temp files");
+		if (fa >= 0)
+			close (fa);
+		if (fb >= 0)
+			close (fb);
+		VcCreateOptions o = {};
+		o.password = kPassword;
+		o.password_len = strlen (kPassword);
+		o.pim = kPim;
+		o.cipher = cipher;
+		o.kdf = "HMAC-SHA-512";
+		o.filesystem = "FAT";
+		o.size_bytes = host;
+		o.full_format = 1;
+		refill_entropy ();
+		o.path = a;
+		expect (vc_create_volume (&o) == VC_OK, "full format create A");
+		refill_entropy ();
+		o.path = b;
+		expect (vc_create_volume (&o) == VC_OK, "full format create B");
+
+		const uint64_t rawStart = header + skipFs;
+		const size_t rawLen = (size_t) (host - 2 * header - skipFs);
+		std::vector<unsigned char> rawA = read_span (a, rawStart, rawLen);
+		std::vector<unsigned char> rawB = read_span (b, rawStart, rawLen);
+		expect (rawA.size () == rawLen && rawB.size () == rawLen, "read raw data area");
+		expect (looks_like_noise (rawA, cipher), "full format: raw data area is noise");
+		expect (rawA != rawB, "full format: each volume gets a fresh fill key");
+		/* Last data sector, right before the backup header area. */
+		std::vector<unsigned char> last = read_span (a, host - 2 * header - 512, 512);
+		expect (last.size () == 512 && looks_like_noise (last, "last sector"),
+			"full format reaches the end of the data area");
+
+		VcOpenOptions opt = {};
+		opt.path = a;
+		opt.password = kPassword;
+		opt.password_len = strlen (kPassword);
+		opt.pim = kPim;
+		int err = 0;
+		VcVolume *v = vc_open (&opt, &err);
+		expect (v != nullptr, "open full-formatted volume");
+		if (v)
+		{
+			const uint64_t size = vc_size (v);
+			expect (size == host - 2 * header, "data area size");
+			std::vector<unsigned char> plain ((size_t) (size - skipFs));
+			expect (vc_read (v, skipFs, plain.data (), plain.size ()) == VC_OK, "read decrypted free space");
+			expect (looks_like_noise (plain, "decrypted"), "full format: free space decrypts to noise");
+			const char payload[] = "full format payload";
+			char src[] = "/tmp/vcport-fill-src-XXXXXX";
+			int sfd = mkstemp (src);
+			if (sfd >= 0)
+			{
+				expect (write (sfd, payload, sizeof (payload)) == (ssize_t) sizeof (payload), "write payload src");
+				close (sfd);
+			}
+			expect (vc_import_file (v, "/", src, "P.TXT") == VC_OK, "import into full-formatted volume");
+			char back[64] = {};
+			size_t got = 0;
+			expect (vc_read_file (v, "/P.TXT", back, sizeof (back), &got) == VC_OK
+				&& got == sizeof (payload) && memcmp (back, payload, got) == 0, "read back from full-formatted volume");
+			unlink (src);
+			vc_close (v);
+		}
+		opt.use_backup_header = 1;
+		v = vc_open (&opt, &err);
+		expect (v != nullptr, "full format kept the backup header");
+		if (v)
+			vc_close (v);
+		unlink (a);
+		unlink (b);
+	}
+}
+
 static int write_compat_volume (const char *path)
 {
 	for (int i = 0; i < 320; ++i)
@@ -499,6 +645,7 @@ int main (int argc, char **argv)
 		vc_entropy_add ("0123456789abcdef0123456789abcdef", 32);
 	expect (vc_entropy_percent () == 100, "entropy bar fills");
 	test_quick_and_full_format ();
+	test_full_format_fill ();
 
 	char created[] = "/tmp/vcport-create-XXXXXX";
 	int cfd = mkstemp (created);
