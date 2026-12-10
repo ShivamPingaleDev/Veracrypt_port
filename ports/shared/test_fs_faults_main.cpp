@@ -497,7 +497,7 @@ static uint16_t ex_sum (const uint8_t *set, size_t bytes)
 	{
 		if (i == 2 || i == 3)
 			continue;
-		s = (uint16_t) (((s << 15) | (s >> 1)) + set[i]);
+		s = (uint16_t) ((((uint32_t) s << 15) | ((uint32_t) s >> 1)) + set[i]);
 	}
 	return s;
 }
@@ -997,11 +997,14 @@ static bool make_fat32 (const std::string &container, uint64_t size)
 	uint64_t plain = vc_size (v);
 	std::string img = path_in_work ("fat32.img");
 	remove (img.c_str ());
-	char cmd[512];
+	char cmd[2048];
 	snprintf (cmd, sizeof (cmd),
 		"(command -v mkfs.fat >/dev/null && truncate -s %llu '%s' && mkfs.fat -F 32 -s 1 -S 512 '%s' >/dev/null 2>&1)"
-		" || (command -v newfs_msdos >/dev/null && newfs_msdos -F 32 -S 512 -c 1 -C %llu '%s' >/dev/null 2>&1)",
-		(unsigned long long) plain, img.c_str (), img.c_str (), (unsigned long long) plain, img.c_str ());
+		/* macOS newfs_msdos formats devices only: attach the file first. */
+		" || (command -v newfs_msdos >/dev/null && dd if=/dev/zero of='%s' bs=1 count=0 seek=%llu 2>/dev/null"
+		" && d=$(hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage '%s' | awk 'NR==1{print $1}')"
+		" && [ -n \"$d\" ] && { newfs_msdos -F 32 -S 512 -c 1 \"$d\" >/dev/null 2>&1; r=$?; hdiutil detach \"$d\" >/dev/null 2>&1; [ $r = 0 ]; })",
+		(unsigned long long) plain, img.c_str (), img.c_str (), img.c_str (), (unsigned long long) plain, img.c_str ());
 	bool ok = system (cmd) == 0;
 	std::string bytes;
 	if (ok)

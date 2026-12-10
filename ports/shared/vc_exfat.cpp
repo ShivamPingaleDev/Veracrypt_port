@@ -416,8 +416,8 @@ uint16_t name_hash (const uint16_t *name, size_t len)
 	for (size_t i = 0; i < len; ++i)
 	{
 		uint16_t c = upcase16 (name[i]);
-		hash = (uint16_t) (((hash << 15) | (hash >> 1)) + (c & 0xFF));
-		hash = (uint16_t) (((hash << 15) | (hash >> 1)) + (c >> 8));
+		hash = (uint16_t) ((((uint32_t) hash << 15) | ((uint32_t) hash >> 1)) + (c & 0xFF));
+		hash = (uint16_t) ((((uint32_t) hash << 15) | ((uint32_t) hash >> 1)) + (c >> 8));
 	}
 	return hash;
 }
@@ -463,7 +463,7 @@ uint16_t set_checksum (const uint8_t *set, size_t bytes)
 	{
 		if (i == 2 || i == 3)
 			continue;
-		sum = (uint16_t) (((sum << 15) | (sum >> 1)) + set[i]);
+		sum = (uint16_t) ((((uint32_t) sum << 15) | ((uint32_t) sum >> 1)) + set[i]);
 	}
 	return sum;
 }
