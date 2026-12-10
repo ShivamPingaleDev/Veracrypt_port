@@ -1019,6 +1019,11 @@ struct ContentView: View {
 
     func wipeFile(_ url: URL) {
         PlainWipe.wipe(url)
+        // A share or device copy sits alone in its own vc-out- folder (#35).
+        let parent = url.deletingLastPathComponent()
+        if parent.lastPathComponent.hasPrefix("vc-out-") {
+            PlainWipe.wipe(parent)
+        }
     }
 
     func wipeSessionFiles() {
@@ -1037,6 +1042,8 @@ struct ContentView: View {
                     name.hasPrefix("vc-in-") ||
                     name.hasPrefix("wrap-in-") ||
                     name.hasPrefix("xfer-") ||
+                    name.hasPrefix("hash-") ||
+                    name.hasPrefix("vc-out-") ||
                     name == "vcport-biometric.key" {
                     wipeFile(url)
                 }
@@ -1308,10 +1315,16 @@ struct ContentView: View {
                 }
                 publishTransferQueue()
                 let temp = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("xfer-\(Int(Date().timeIntervalSince1970 * 1000))-\(entry.name.replacingOccurrences(of: "/", with: "_"))")
+                    .appendingPathComponent("xfer-\(UUID().uuidString)")
                 try? FileManager.default.removeItem(at: temp)
-                let srcPath = joinDir(srcDir, entry.name)
                 var failed: String?
+                guard let srcPath = joinDir(srcDir, entry.name) else {
+                    failed = EntryName.refused
+                    lastError = failed
+                    transferQueue.finish(index, failed: failed)
+                    publishTransferQueue()
+                    continue
+                }
                 let rcExport = VcMobileBridge.exportFile(src, name: srcPath, dest: temp.path)
                 if rcExport != 0 {
                     failed = extractErrorMessage(entry.name, rcExport)
@@ -1825,9 +1838,13 @@ struct ContentView: View {
             status = "Tap one file, then View in app. Preview stays inside VC Port (not VLC or Files)."
             return
         }
+        guard let volumePath = joinDir(dirPath, entry.name) else {
+            status = EntryName.refused
+            return
+        }
         beginWork("Opening \(entry.name) in this app…")
         DispatchQueue.global(qos: .userInitiated).async {
-            let dest = InAppPreview.materialize(handle: handle, volumePath: joinDir(dirPath, entry.name), name: entry.name)
+            let dest = InAppPreview.materialize(handle: handle, volumePath: volumePath, name: entry.name)
             DispatchQueue.main.async {
                 endWork()
                 guard let dest else {
@@ -1850,15 +1867,23 @@ struct ContentView: View {
             status = "Tap one or more files in the volume, then Share decrypted."
             return
         }
+        if toShare.contains(where: { !EntryName.isSafe($0.name) }) {
+            status = EntryName.refused
+            return
+        }
+        let dir = dirPath
         beginWork("Preparing \(toShare.count) decrypted file(s)…")
         DispatchQueue.global(qos: .userInitiated).async {
             var dests: [URL] = []
             for entry in toShare {
-                let dest = FileManager.default.temporaryDirectory
-                    .appendingPathComponent(entry.name.replacingOccurrences(of: "/", with: "_"))
-                try? FileManager.default.removeItem(at: dest)
-                let rc = VcMobileBridge.exportFile(handle, name: joinDir(dirPath, entry.name), dest: dest.path)
+                // #35: own random folder in tmp; the listed name is never a host path.
+                let dest = EntryName.tempCopy(named: entry.name)
+                let rc = EntryName.join(dir, entry.name).map {
+                    VcMobileBridge.exportFile(handle, name: $0, dest: dest.path)
+                } ?? Int32(-4) // VC_ERR_ARGUMENT: refused before any native call
                 if rc != 0 {
+                    wipeFile(dest)
+                    dests.forEach { wipeFile($0) }
                     DispatchQueue.main.async {
                         endWork()
                         status = extractErrorMessage(entry.name, rc)
@@ -2009,10 +2034,15 @@ struct ContentView: View {
                     break
                 }
                 publishTransferQueue()
-                let dest = FileManager.default.temporaryDirectory
-                    .appendingPathComponent(entry.name.replacingOccurrences(of: "/", with: "_"))
-                try? FileManager.default.removeItem(at: dest)
-                let rc = VcMobileBridge.exportFile(handle, name: joinDir(dirPath, entry.name), dest: dest.path)
+                let dest = EntryName.tempCopy(named: entry.name)
+                guard let volumePath = joinDir(dirPath, entry.name) else {
+                    lastError = EntryName.refused
+                    wipeFile(dest)
+                    transferQueue.finish(index, failed: lastError)
+                    publishTransferQueue()
+                    continue
+                }
+                let rc = VcMobileBridge.exportFile(handle, name: volumePath, dest: dest.path)
                 if rc != 0 {
                     lastError = extractErrorMessage(entry.name, rc)
                     wipeFile(dest)
@@ -2041,7 +2071,8 @@ struct ContentView: View {
                     if move {
                         var deleted = 0
                         for (entry, _) in dests {
-                            if VcMobileBridge.deleteFile(handle, path: joinDir(dirPath, entry.name)) == 0 {
+                            if let path = joinDir(dirPath, entry.name),
+                               VcMobileBridge.deleteFile(handle, path: path) == 0 {
                                 selectedNames.remove(entry.name)
                                 deleted += 1
                             }
@@ -2086,13 +2117,45 @@ struct ContentView: View {
         }
     }
 
-    func joinDir(_ dir: String, _ name: String) -> String {
-        dir.isEmpty ? name : "\(dir)/\(name)"
+    /// In-volume path of a listed name, or nil when the name is not one safe component (#74 #35).
+    func joinDir(_ dir: String, _ name: String) -> String? {
+        EntryName.join(dir, name)
     }
 
     func parentDir(_ dir: String) -> String {
-        guard let slash = dir.lastIndex(of: "/") else { return "" }
-        return String(dir[..<slash])
+        EntryName.parent(dir)
+    }
+
+    /// #78: change folder only once the new listing is in. The folder path,
+    /// the rows and the (cleared) selection change together, so an action
+    /// never joins the new folder with a name picked in the old one, and a
+    /// failed listing leaves the old folder and rows in place.
+    func navigate(to target: String) {
+        selectedNames = []
+        hashResult = ""
+        guard let handle = volumeHandle else { return }
+        switch VcMobileBridge.listDir(handle, path: target.isEmpty ? "/" : target, offset: 0) {
+        case .failure(let err):
+            status = listErrorMessage(err.rawValue)
+        case .success(let listed):
+            let truncated = listed.contains { $0.name == "!truncated!" }
+            dirPath = target
+            entries = listed.filter { $0.name != "!truncated!" }
+            listTruncated = truncated
+            selectedNames = []
+            persistActiveMount()
+            if truncated { status = "Folder listing truncated at \(VC_LIST_UI_MAX) entries. Tap Load more." }
+        }
+    }
+
+    /// Open a folder row; a crafted name is refused (#74).
+    func openFolder(_ name: String) {
+        guard let next = joinDir(dirPath, name) else {
+            selectedNames = []
+            status = EntryName.refused
+            return
+        }
+        navigate(to: next)
     }
 
     func coded(_ code: Int32, _ message: String) -> String {
@@ -2132,6 +2195,7 @@ struct ContentView: View {
         case -5: return coded(code, "Not enough memory to list the folder.")
         case -1: return coded(code, "Could not read the folder from the volume.")
         case -3: return coded(code, "Could not list files. The folder is not a readable FAT or exFAT directory.")
+        case -12: return coded(code, "Could not list this folder. It is damaged or larger than FAT/exFAT allows, so it was not read in part. Nothing was changed. Check the volume on a computer.")
         default: return "Could not list files (code \(code))."
         }
     }
@@ -2145,6 +2209,7 @@ struct ContentView: View {
         case -2: return coded(rc, "Could not extract \(name). Wrong password or header.")
         case -3: return coded(rc, "Could not extract \(name). The file is not in this folder.")
         case -11: return coded(rc, "Stopped extracting \(name) because the volume closed.")
+        case -12: return coded(rc, "Could not extract \(name). Its folder or cluster chain on the volume is damaged. Nothing was changed.")
         default: return "Could not extract \(name) (code \(rc))."
         }
     }
@@ -2161,6 +2226,7 @@ struct ContentView: View {
         case -1: return coded(rc, "Could not copy \(name) into the volume.")
         case -2: return coded(rc, "Could not copy \(name). Wrong password or header.")
         case -11: return coded(rc, "Stopped copying \(name) because the volume closed. Nothing partial was left in it.")
+        case -12: return coded(rc, "Could not change \(name). The folder on the volume is damaged or too large to read whole, so nothing was changed. Check the volume on a computer.")
         default: return "Could not copy \(name) (code \(rc))."
         }
     }
@@ -2534,7 +2600,11 @@ struct ContentView: View {
             status = "Tap a file or folder, then Rename."
             return
         }
-        let rc = VcMobileBridge.renameFile(handle, path: joinDir(dirPath, old), newName: trimmed)
+        guard let oldPath = joinDir(dirPath, old) else {
+            status = EntryName.refused
+            return
+        }
+        let rc = VcMobileBridge.renameFile(handle, path: oldPath, newName: trimmed)
         if rc != 0 {
             status = importErrorMessage(old, rc, handle: handle)
             return
@@ -2574,7 +2644,10 @@ struct ContentView: View {
             status = "Tap a file or folder, then Delete."
             return
         }
-        let path = joinDir(dirPath, entry.name)
+        guard let path = joinDir(dirPath, entry.name) else {
+            status = EntryName.refused
+            return
+        }
         let rc = entry.isDir ? VcMobileBridge.rmdir(handle, path: path) : VcMobileBridge.deleteFile(handle, path: path)
         if rc != 0 {
             status = entry.isDir && rc == -3 ? "Folder \(path) is not empty." : importErrorMessage(entry.name, rc, handle: handle)
@@ -2620,15 +2693,21 @@ struct ContentView: View {
             return
         }
         hashResult = ""
+        let dir = dirPath
         beginWork("Hashing \(files.count) file(s) inside the volume…")
         DispatchQueue.global(qos: .userInitiated).async {
             var lines: [String] = []
             for (index, entry) in files.enumerated() {
                 let pct = Int32((index * 100) / files.count)
                 VcMobileBridge.setProgress(pct, phase: "Hashing \(index + 1) of \(files.count): \(entry.name)")
-                let dest = FileManager.default.temporaryDirectory.appendingPathComponent("hash-\(entry.name)")
-                try? FileManager.default.removeItem(at: dest)
-                let rc = VcMobileBridge.exportFile(handle, name: joinDir(dirPath, entry.name), dest: dest.path)
+                // #35: fixed folder, random name; wiped on every exit below.
+                let dest = FileManager.default.temporaryDirectory.appendingPathComponent("hash-\(UUID().uuidString)")
+                defer { wipeFile(dest) }
+                guard let volumePath = EntryName.join(dir, entry.name) else {
+                    lines.append("\(entry.name): refused (unsafe name)")
+                    continue
+                }
+                let rc = VcMobileBridge.exportFile(handle, name: volumePath, dest: dest.path)
                 if rc != 0 {
                     lines.append("\(entry.name): hash failed")
                     VcMobileBridge.setProgress(Int32(((index + 1) * 100) / files.count), phase: "Hash failed: \(entry.name)")
@@ -2640,7 +2719,6 @@ struct ContentView: View {
                 } else {
                     lines.append("\(entry.name): hash failed")
                 }
-                try? FileManager.default.removeItem(at: dest)
             }
             DispatchQueue.main.async {
                 let summary = "SHA-256 in volume (temp wiped): " + lines.joined(separator: " · ")
@@ -2925,6 +3003,9 @@ struct ContentView: View {
         testing.hiddenCreatePassword = { createHiddenPassword }
         testing.basketEmpty = { basketURLs.isEmpty }
         testing.entryNames = { entries.map(\.name) }
+        testing.listErrorText = { listErrorMessage($0) }
+        testing.importErrorText = { importErrorMessage($0, $1) }
+        testing.extractErrorText = { extractErrorMessage($0, $1) }
         testing.volumeInfo = {
             guard let handle = volumeHandle else { return nil }
             return VcMobileBridge.volumeInfo(handle)
@@ -3073,21 +3154,17 @@ struct ContentView: View {
         }
         testing.exportNamed = { name, dest in
             guard let handle = volumeHandle else { return false }
-            let rel = joinDir(dirPath, name)
+            guard let rel = joinDir(dirPath, name) else { return false }
             try? FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? FileManager.default.removeItem(at: dest)
             return VcMobileBridge.exportFile(handle, name: rel, dest: dest.path) == 0
         }
-        testing.openDir = { name in
-            dirPath = joinDir(dirPath, name)
-            selectedNames = []
-            reloadDir()
-        }
-        testing.goParent = {
-            dirPath = parentDir(dirPath)
-            selectedNames = []
-            reloadDir()
-        }
+        // Same paths as the folder row, Up and the path bar (#78).
+        testing.openDir = { name in openFolder(name) }
+        testing.goParent = { navigate(to: parentDir(dirPath)) }
+        testing.goToPath = { navigate(to: $0) }
+        testing.dirPath = { dirPath }
+        testing.selectedNames = { selectedNames }
         testing.transferNamed = { names, destLabel, move in
             persistActiveMount()
             let dest = mountedVolumes.first { vol in

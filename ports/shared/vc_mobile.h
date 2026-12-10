@@ -31,7 +31,11 @@ enum VcError
 	VC_ERR_SELFTEST = -7,
 	/* The volume is closing (panic, screen lock, idle, dismount). A copy
 	 * or wipe stopped at a cluster boundary and freed what it allocated. */
-	VC_ERR_CANCELLED = -11
+	VC_ERR_CANCELLED = -11,
+	/* A folder on the volume is damaged or larger than the filesystem
+	 * allows (FAT: 65536 entries), or a cluster chain points outside the
+	 * volume. The call changed nothing. Check the volume on a computer. */
+	VC_ERR_DAMAGED = -12
 	/* Predictable degradation. The same code always does the same thing.
 	 *  0  OK. The operation finished.
 	 * -1  IO. Stay on the current screen. Nothing new is mounted.
@@ -47,10 +51,13 @@ enum VcError
 	 * -10 Hidden protection. The outer volume stays mounted and writes stop.
 	 * -11 CANCELLED. The volume closed under the call. Nothing half-written
 	 *     is left in the filesystem. Treat the handle as gone.
+	 * -12 DAMAGED. Stay. The folder could not be read whole, so nothing was
+	 *     changed. A computer's disk checker can repair it.
 	 */
 };
 
-/* In-app FAT listing cap. Path lookup uses the full directory (up to 32768). */
+/* In-app FAT listing cap. Path lookup, name checks and remove always read the
+ * whole directory and fail with VC_ERR_DAMAGED when they cannot (#50). */
 enum { VC_LIST_UI_MAX = 1024 };
 
 typedef struct VcOpenOptions

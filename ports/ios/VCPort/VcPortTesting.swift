@@ -59,6 +59,10 @@ final class VcPortTesting {
     var hiddenCreatePassword: () -> String = { "" }
     var basketEmpty: () -> Bool = { true }
     var entryNames: () -> [String] = { [] }
+    /// The texts the app shows for a filesystem error code (#50 #70: -12).
+    var listErrorText: (Int32) -> String = { _ in "" }
+    var importErrorText: (String, Int32) -> String = { _, _ in "" }
+    var extractErrorText: (String, Int32) -> String = { _, _ in "" }
     var volumeInfo: () -> String? = { nil }
     var keyfileURLs: () -> [URL] = { [] }
     var containerName: () -> String = { "" }
@@ -114,6 +118,9 @@ final class VcPortTesting {
     var exportNamed: (String, URL) -> Bool = { _, _ in false }
     var openDir: (String) -> Void = { _ in }
     var goParent: () -> Void = {}
+    var goToPath: (String) -> Void = { _ in }
+    var dirPath: () -> String = { "" }
+    var selectedNames: () -> Set<String> = { [] }
     var transferNamed: (Set<String>, String, Bool) -> Bool = { _, _, _ in false }
     var lastTransferReport: () -> String = { "" }
     var filesAppSeesVolume: () -> Bool = { false }

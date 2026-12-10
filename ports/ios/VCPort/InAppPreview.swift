@@ -81,7 +81,8 @@ enum InAppPreview {
     static func safeName(_ name: String) -> String {
         let base = (name as NSString).lastPathComponent
         let trimmed = base.replacingOccurrences(of: "/", with: "_")
-        return trimmed.isEmpty ? "file" : trimmed
+        // #35: "." and ".." would name the preview folder or its parent.
+        return trimmed.isEmpty || trimmed == "." || trimmed == ".." ? "file" : trimmed
     }
 
     private static func wipeFile(_ url: URL) {

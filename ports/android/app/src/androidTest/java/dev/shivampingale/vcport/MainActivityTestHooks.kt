@@ -281,19 +281,39 @@ fun MainActivity.testingFilesAppRootLabels(): List<String> = OtgMountShare.roots
 /** Root ids the system Files app opens. Empty unless the user allowed sharing. */
 fun MainActivity.testingFilesAppRootIds(): List<String> = OtgMountShare.roots().map { it.id }
 
+/** Same path as tapping a folder row (#78: navigateTo, selection cleared). */
 fun MainActivity.testingOpenDir(name: String) {
     runOnUiThread {
         val next = joinDir(dirPathState.value, name)
-        dirPathState.value = next
-        loadDir(handleState.value, next, { entriesState.value = it }, { statusState.value = it })
+        if (next == null) statusState.value = EntryName.REFUSED
+        else navigateTo(handleState.value, next)
     }
 }
 
+/** Same path as the Up button. */
 fun MainActivity.testingGoParent() {
+    runOnUiThread { navigateTo(handleState.value, parentDir(dirPathState.value)) }
+}
+
+/** Same path as a path-bar jump (#78). */
+fun MainActivity.testingGoToPath(target: String) {
+    runOnUiThread { navigateTo(handleState.value, target) }
+}
+
+fun MainActivity.testingDirPath(): String = dirPathState.value
+
+fun MainActivity.testingSelectedNames(): Set<String> = selectedNamesState.value
+
+/** Same path as the Delete button: the first selected row in the current listing. */
+fun MainActivity.testingDeleteSelected() {
     runOnUiThread {
-        val next = parentDir(dirPathState.value)
-        dirPathState.value = next
-        loadDir(handleState.value, next, { entriesState.value = it }, { statusState.value = it })
+        val entry = entriesState.value.firstOrNull { it.name in selectedNamesState.value }
+        if (entry == null) {
+            statusState.value = "Tap a file or folder, then Delete."
+            return@runOnUiThread
+        }
+        deleteVaultEntry(handleState.value, dirPathState.value, entry,
+            { entriesState.value = it }, { statusState.value = it })
     }
 }
 

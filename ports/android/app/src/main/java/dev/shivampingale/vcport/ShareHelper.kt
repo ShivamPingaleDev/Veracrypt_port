@@ -25,7 +25,9 @@ object ShareHelper {
     }
 
     fun safeName(name: String): String {
-        return name.replace(Regex("[\\\\/\\x00]+"), "_").ifEmpty { "file" }
+        // #35: "." and ".." would name the folder itself or its parent.
+        val flat = name.replace(Regex("[\\\\/\\x00]+"), "_")
+        return if (flat.isEmpty() || flat == "." || flat == "..") "file" else flat
     }
 
     fun mimeFor(name: String): String {
