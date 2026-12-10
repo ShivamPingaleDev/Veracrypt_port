@@ -1310,8 +1310,11 @@ class SharedNativeContractsTests(unittest.TestCase):
         mobile = read("ports/shared/vc_mobile.cpp")
         self.assertIn("fat_find_path", mobile)
         self.assertIn("EXFAT   ", mobile)
-        self.assertIn("fopen_private_write", wrap)
-        self.assertIn("O_CREAT | O_TRUNC, 0600", wrap)
+        # Output goes to a private temp file (mkstemp + 0600), renamed into
+        # place only after every byte is written (and, on unwrap, re-MACed).
+        self.assertIn("open_partial_next_to", wrap)
+        self.assertIn("fchmod (fd, 0600)", wrap)
+        self.assertIn("rename (s.partial", wrap)
         self.assertIn("mlock", wrap)
         self.assertIn("sanitize_name", wrap)
 

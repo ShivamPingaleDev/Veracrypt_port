@@ -27,7 +27,7 @@ UNAME_M="$(uname -m)"
 # Optional sanitizers, e.g. VC_SANITIZE="-fsanitize=address,undefined -fno-omit-frame-pointer".
 # Empty by default so valgrind/leaks still work through leak_report.sh.
 SAN="${VC_SANITIZE:-}"
-CFLAGS="-O1 -g -fno-strict-aliasing -fstack-protector-strong -fno-common -DTC_UNIX -DTC_PORT_NO_TOKEN -DARGON2_NO_THREADS -DCRYPTOPP_DISABLE_X86ASM -D_FILE_OFFSET_BITS=64 -D_LARGEFILE_SOURCE $SAN"
+CFLAGS="-O1 -g -fno-strict-aliasing -fstack-protector-strong -fno-common -DVC_WRAP_TEST_HOOKS -DTC_UNIX -DTC_PORT_NO_TOKEN -DARGON2_NO_THREADS -DCRYPTOPP_DISABLE_X86ASM -D_FILE_OFFSET_BITS=64 -D_LARGEFILE_SOURCE $SAN"
 case "$UNAME_S" in
 	Darwin) CFLAGS="$CFLAGS -DTC_MACOSX" ;;
 	*) CFLAGS="$CFLAGS -DTC_LINUX" ;;
