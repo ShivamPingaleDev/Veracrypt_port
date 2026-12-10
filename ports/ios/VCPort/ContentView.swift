@@ -2049,11 +2049,12 @@ struct ContentView: View {
                         let base = deleted == dests.count
                             ? "Moved \(dests.count) file(s) to the device."
                             : "Copied \(dests.count) file(s) to the device, but could not remove \(dests.count - deleted) from the volume."
-                        status = base
                         if deleted > 0 {
                             reloadDir()
                             // #55: the move out changed the volume; save it to the picked file now.
                             autoSaveThenReport(handle, base: base)
+                        } else {
+                            status = base
                         }
                     } else {
                         status = dests.count == 1
@@ -2539,19 +2540,21 @@ struct ContentView: View {
             return
         }
         selectedNames = [trimmed]
-        let base = "Renamed \(old) to \(trimmed)."
-        status = base
         reloadDir()
-        autoSaveThenReport(handle, base: base)
+        autoSaveThenReport(handle, base: "Renamed \(old) to \(trimmed).")
     }
 
     /// #55: after a change inside a volume, save it to the picked file the
-    /// same way mkdir and import do. The status keeps the unsaved warning
-    /// when that save fails (the slot also shows Save again).
+    /// same way mkdir and import do. [base] is shown only once that save is
+    /// done, never before; a failed save adds the unsaved warning (the slot
+    /// also shows Save again).
     func autoSaveThenReport(_ handle: OpaquePointer, base: String) {
         guard let vol = mountedVolumes.first(where: { $0.handle == handle }),
-              shouldWriteBackMounted(vol) else { return }
-        beginWork("Saving \(vol.label)…", updateStatus: false)
+              shouldWriteBackMounted(vol) else {
+            status = base
+            return
+        }
+        beginWork("Saving \(vol.label)…")
         DispatchQueue.global(qos: .userInitiated).async {
             let warning = autoSaveSaveWarning(handles: [handle])
             DispatchQueue.main.async {
@@ -2578,10 +2581,8 @@ struct ContentView: View {
             return
         }
         selectedNames.remove(name)
-        let base = "Deleted \(entry.name)."
-        status = base
         reloadDir()
-        autoSaveThenReport(handle, base: base)
+        autoSaveThenReport(handle, base: "Deleted \(entry.name).")
     }
 
     func showEntryProperties() {

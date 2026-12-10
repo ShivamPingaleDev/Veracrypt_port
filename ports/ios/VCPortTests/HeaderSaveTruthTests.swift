@@ -148,18 +148,20 @@ final class HeaderSaveTruthTests: XCTestCase {
         onMain { t.selectNames([aName]) }
         onMain { t.renameSelected("renamed.txt") }
         waitStatus("Renamed", 60)
-        XCTAssertFalse(onMainValue { t.status() }.contains("Not saved"))
+        XCTAssertFalse(onMainValue { t.status() }.contains("Not saved"), onMainValue { t.status() })
         XCTAssertEqual(sha(cache), sha(vol), "picked file matches the app copy after rename")
         XCTAssertTrue(listing(vol, "truth-edit").contains { $0.caseInsensitiveCompare("renamed.txt") == .orderedSame })
 
         onMain { t.selectNames([bName]) }
         onMain { t.deleteSelected() }
         waitStatus("Deleted", 60)
+        XCTAssertFalse(onMainValue { t.status() }.contains("Not saved"), onMainValue { t.status() })
         XCTAssertEqual(sha(cache), sha(vol), "picked file matches the app copy after delete")
         XCTAssertFalse(listing(vol, "truth-edit").contains { $0.caseInsensitiveCompare("b.txt") == .orderedSame })
 
         onMain { t.wipeFreeSpace() }
         waitStatus("Wiped unused", 180)
+        XCTAssertFalse(onMainValue { t.status() }.contains("Not saved"), onMainValue { t.status() })
         XCTAssertEqual(sha(cache), sha(vol), "picked file matches the app copy after wipe")
         dismount()
     }
@@ -253,9 +255,17 @@ final class HeaderSaveTruthTests: XCTestCase {
         return true
     }
 
+    /// Lists a copy of [vol], so the test never opens the picked file while
+    /// the app may still save to it (an open must not count as a change).
     private func listing(_ vol: URL, _ pw: String) -> [String] {
+        let copy = fm.temporaryDirectory.appendingPathComponent("truth-listing-\(UUID().uuidString).hc")
+        defer { try? fm.removeItem(at: copy) }
+        guard (try? fm.copyItem(at: vol, to: copy)) != nil else {
+            XCTFail("copy \(vol.lastPathComponent) for listing")
+            return []
+        }
         var err: Int32 = 0
-        guard let h = VcMobileBridge.open(path: vol.path, password: pw, pim: 1, keyfiles: [], readOnly: true, error: &err) else {
+        guard let h = VcMobileBridge.open(path: copy.path, password: pw, pim: 1, keyfiles: [], readOnly: true, error: &err) else {
             XCTFail("source file opens with \(pw)")
             return []
         }
