@@ -237,6 +237,8 @@ class MainActivity : AppCompatActivity() {
     private var screenOffReceiver: BroadcastReceiver? = null
     private var lastUnlockPassword = ""
     private var lastUnlockPim = "0"
+    /** #64: the container (URI or path) the remembered secret unlocked. */
+    private var lastUnlockKey = ""
     private var pendingContainerPfd: ParcelFileDescriptor? = null
     private val liveContainerPfds = mutableMapOf<Long, ParcelFileDescriptor>()
     /** Last SAF/cache copy failure (space vs unreadable). Read on the UI thread after bind. */
@@ -246,23 +248,40 @@ class MainActivity : AppCompatActivity() {
         suppressLock = true
     }
 
+    /** Key of the container the header tools act on: its source URI, else its path. */
+    internal fun selectedContainerKey(): String =
+        containerUriState.value?.toString() ?: pathState.value
+
+    /** #64: the remembered secret is used only for the container it unlocked. */
+    private fun rememberedSecretApplies(): Boolean =
+        HeaderCommit.secretApplies(lastUnlockKey, selectedContainerKey())
+
     private fun unlockPassword(form: String, useText: Boolean): String {
         if (!useText) return ""
-        return form.ifEmpty { lastUnlockPassword }
+        return form.ifEmpty { if (rememberedSecretApplies()) lastUnlockPassword else "" }
     }
 
     private fun unlockPimText(formPassword: String, formPim: String): String {
-        return if (formPassword.isEmpty() && lastUnlockPassword.isNotEmpty()) lastUnlockPim else formPim
+        return if (formPassword.isEmpty() && lastUnlockPassword.isNotEmpty() && rememberedSecretApplies())
+            lastUnlockPim
+        else
+            formPim
     }
 
-    private fun rememberUnlock(password: String, pimText: String) {
+    /** Keyfiles the mounted volume was opened with, only while that container is selected. */
+    private fun rememberedHeaderKeyfiles(): List<Uri> =
+        if (rememberedSecretApplies()) headerKeyfileUrisState.value else emptyList()
+
+    private fun rememberUnlock(password: String, pimText: String, key: String) {
         lastUnlockPassword = password
         lastUnlockPim = pimText.ifBlank { "0" }
+        lastUnlockKey = key
     }
 
     private fun forgetUnlock() {
         lastUnlockPassword = ""
         lastUnlockPim = "0"
+        lastUnlockKey = ""
     }
 
     /** Clear Volume-tab unlock fields after a successful mount. Tools still uses [lastUnlockPassword]. */
@@ -625,14 +644,7 @@ class MainActivity : AppCompatActivity() {
                     val file = pendingExportFile
                     if (uri != null && file != null && file.exists()) {
                         ShareHelper.persistRead(this@MainActivity, uri)
-                        try {
-                            contentResolver.openOutputStream(uri)?.use { out ->
-                                file.inputStream().use { input -> input.copyTo(out) }
-                            }
-                            status = "Saved ${file.name}."
-                        } catch (_: Exception) {
-                            status = "Could not save ${file.name}."
-                        }
+                        status = saveToolFile(file, uri)
                     }
                 }
                 val restoreHeaderPicker = rememberLauncherForActivityResult(
@@ -1717,6 +1729,10 @@ class MainActivity : AppCompatActivity() {
         return r == SaveBack.SAVED
     }
 
+    /** #55: a change is only "done" once the picked file has it; say so when it does not. */
+    private fun withSaveWarning(base: String, saveWarning: String?): String =
+        if (saveWarning != null) "$base $saveWarning" else base
+
     private fun autoSaveSaveWarning(handles: Set<Long>): String? {
         val failedLabels = handles.mapNotNull { handle ->
             val vol = mountedVolumesState.value.firstOrNull { it.handle == handle } ?: return@mapNotNull null
@@ -2601,19 +2617,12 @@ class MainActivity : AppCompatActivity() {
         successMessage: String,
         applySessionKeyfiles: Boolean = false
     ) {
-        val resolved = ensureContainerPath(path, containerUriState.value)
-        if (resolved.isEmpty()) {
-            onStatus(
-                if (path.isEmpty() && containerUriState.value == null)
-                    "Choose a container first."
-                else
-                    "Could not read the container file. Choose it again from Files."
-            )
+        if (path.isEmpty() && containerUriState.value == null) {
+            onStatus("Choose a container first.")
             return
         }
-        if (resolved != path) pathState.value = resolved
         val text = unlockPassword(password, useTextPassword)
-        val unlockUris = headerKeyfileUrisState.value.ifEmpty { keyfileUris }
+        val unlockUris = rememberedHeaderKeyfiles().ifEmpty { keyfileUris }
         if (text.isEmpty() && unlockUris.isEmpty()) {
             onStatus("Enter the current password or keyfiles on the Volume tab.")
             return
@@ -2629,7 +2638,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             newPimText.toIntOrNull() ?: 0
         }
-        closeMountedVolume()
+        withHeaderTarget(path, onHandle, onEntries, onStatus) { resolved, sourceUri, key ->
         beginWork("Rewriting volume header…")
         Thread {
             val temps = mutableListOf<File>()
@@ -2671,21 +2680,22 @@ class MainActivity : AppCompatActivity() {
                     newKdf,
                     newKeys
                 )
+                val commit = commitHeaderToSource(rc, resolved, sourceUri)
                 runOnUiThread {
                     endWork()
                     onHandle(0)
                     onEntries(emptyList())
                     dirPathState.value = ""
-                    if (rc == 0) {
+                    if (HeaderCommit.succeeded(commit.outcome)) {
                         headerKeyfileUrisState.value = when {
                             !keepKeyfiles -> emptyList()
                             applySessionKeyfiles -> keyfileUris
                             else -> unlockUris
                         }
-                        rememberUnlock(nextPassword, nextPim.toString())
+                        rememberUnlock(nextPassword, nextPim.toString(), key)
                         wipeUnlockForm()
                     }
-                    onStatus(if (rc == 0) successMessage else headerErrorMessage(rc))
+                    onStatus(headerToolStatus(rc, commit, successMessage))
                 }
             } catch (_: Exception) {
                 runOnUiThread {
@@ -2695,6 +2705,114 @@ class MainActivity : AppCompatActivity() {
             } finally {
                 temps.forEach { KeyfileIo.wipe(it) }
                 sessionTemps.forEach { KeyfileIo.wipe(it) }
+            }
+        }.start()
+        }
+    }
+
+    private class HeaderCommitResult(val outcome: HeaderCommit.Outcome, val why: HeaderCommit.Why?)
+
+    private fun headerToolStatus(rc: Int, commit: HeaderCommitResult, successMessage: String): String =
+        when (commit.outcome) {
+            HeaderCommit.Outcome.SAVED, HeaderCommit.Outcome.DIRECT -> successMessage
+            HeaderCommit.Outcome.NATIVE_FAILED -> headerErrorMessage(rc)
+            HeaderCommit.Outcome.NOT_SAVED -> HeaderCommit.notSaved(commit.why ?: HeaderCommit.Why.FAILED)
+        }
+
+    /** The header was written to [resolved]; does the person's file need that copy saved over it? */
+    private fun headerNeedsWriteBack(resolved: String, uri: Uri?): Boolean {
+        if (uri == null) return false
+        if (OtgBlockStore.isPath(resolved) || resolved.startsWith("/proc/self/fd/")) return false
+        if (!nativePathIsInternal(resolved)) return false
+        if (uri.scheme == "file") {
+            val p = uri.path ?: return false
+            return File(p).absolutePath != File(resolved).absolutePath
+        }
+        return uri.scheme == "content"
+    }
+
+    /**
+     * #44: after a header rewrite of the app's copy, save that copy over the
+     * person's file (SafeSave: source fingerprint check, changed chunks only,
+     * headers last, read back). Worker thread. When the save fails the app
+     * copy is wiped, so nothing can later open or save the new header by
+     * accident; the next action reads the person's file again.
+     */
+    private fun commitHeaderToSource(rc: Int, resolved: String, uri: Uri?): HeaderCommitResult {
+        val needs = rc == 0 && headerNeedsWriteBack(resolved, uri)
+        if (!needs) return HeaderCommitResult(HeaderCommit.outcome(rc, false, false), null)
+        val file = File(resolved)
+        val r = saveCacheToUri(file, uri!!, containerFingerprints[resolved])
+        if (r == SaveBack.SAVED) return HeaderCommitResult(HeaderCommit.Outcome.SAVED, null)
+        Hardening.wipeFile(file)
+        containerFingerprints.remove(resolved)
+        lastSaveBack.remove(resolved)
+        val why = when (r) {
+            SaveBack.MISSING -> HeaderCommit.Why.MISSING
+            SaveBack.CHANGED -> HeaderCommit.Why.CHANGED
+            else -> HeaderCommit.Why.FAILED
+        }
+        return HeaderCommitResult(HeaderCommit.outcome(rc, true, false), why)
+    }
+
+    /**
+     * Header tools act on the selected container. Mounted volumes are saved
+     * and closed first (#44: never close without saving); if any save fails,
+     * the tool stops and changes nothing. A container with an Unsaved card
+     * must be saved or discarded first, so its edits are not lost under a
+     * new header. Then [block] gets the readable path, its source URI and
+     * the container key.
+     */
+    private fun withHeaderTarget(
+        path: String,
+        onHandle: (Long) -> Unit,
+        onEntries: (List<VaultEntry>) -> Unit,
+        onStatus: (String) -> Unit,
+        block: (resolved: String, uri: Uri?, key: String) -> Unit
+    ) {
+        val key = selectedContainerKey()
+        if (unsavedContainersState.value.any { it.uriKey == key }) {
+            onStatus("This container has unsaved changes. Save again or discard them first. The header was not changed.")
+            return
+        }
+        val uri = containerUriState.value
+        val current = pathState.value.ifEmpty { path }
+        val finish = { resolved: String ->
+            if (resolved.isEmpty()) {
+                onStatus(
+                    if (current.isEmpty() && uri == null)
+                        "Choose a container first."
+                    else
+                        "Could not read the container file. Choose it again from Files."
+                )
+            } else {
+                if (resolved != pathState.value) pathState.value = resolved
+                block(resolved, uri, key)
+            }
+        }
+        if (mountedVolumesState.value.isEmpty()) {
+            finish(ensureContainerPath(current, uri))
+            return
+        }
+        persistActiveMount(dirPathState.value, entriesState.value, listTruncatedState.value)
+        beginWork("Saving mounted volumes…")
+        Thread {
+            val outcomes = saveAllMountedSync()
+            val failed = outcomes.filter { it.hadSource && !it.saved }.map { it.label }
+            // A saved mount's app copy is wiped; read the picked file again
+            // here, off the UI thread (it can be gigabytes).
+            val resolved = if (failed.isEmpty()) ensureContainerPath(current, uri) else ""
+            runOnUiThread {
+                endWork()
+                clearMountedVolumeState()
+                onHandle(0)
+                onEntries(emptyList())
+                val warn = MountReport.saveFailure(failed)
+                if (warn != null) {
+                    onStatus("$warn The header was not changed.")
+                } else {
+                    finish(resolved)
+                }
             }
         }.start()
     }
@@ -2710,20 +2828,13 @@ class MainActivity : AppCompatActivity() {
         onStatus: (String) -> Unit,
         onSaved: (File) -> Unit
     ) {
-        val resolved = ensureContainerPath(volumePath, containerUriState.value)
-        if (resolved.isEmpty()) {
-            onStatus(
-                if (volumePath.isEmpty() && containerUriState.value == null)
-                    "Choose a container first."
-                else
-                    "Could not read the container file. Choose it again from Files."
-            )
+        if (volumePath.isEmpty() && containerUriState.value == null) {
+            onStatus("Choose a container first.")
             return
         }
-        if (resolved != volumePath) pathState.value = resolved
         val text = unlockPassword(password, useTextPassword)
         val pimUsed = unlockPimText(password, pimText)
-        closeMountedVolume()
+        withHeaderTarget(volumePath, onHandle, onEntries, onStatus) { resolved, _, _ ->
         beginWork("Backing up volume header…")
         Thread {
             val temps = mutableListOf<File>()
@@ -2765,6 +2876,7 @@ class MainActivity : AppCompatActivity() {
                 temps.forEach { KeyfileIo.wipe(it) }
             }
         }.start()
+        }
     }
 
     private fun restoreVolumeHeader(
@@ -2778,20 +2890,13 @@ class MainActivity : AppCompatActivity() {
         onEntries: (List<VaultEntry>) -> Unit,
         onStatus: (String) -> Unit
     ) {
-        val resolved = ensureContainerPath(volumePath, containerUriState.value)
-        if (resolved.isEmpty()) {
-            onStatus(
-                if (volumePath.isEmpty() && containerUriState.value == null)
-                    "Choose a container first."
-                else
-                    "Could not read the container file. Choose it again from Files."
-            )
+        if (volumePath.isEmpty() && containerUriState.value == null) {
+            onStatus("Choose a container first.")
             return
         }
-        if (resolved != volumePath) pathState.value = resolved
         val text = unlockPassword(password, useTextPassword)
         val pimUsed = unlockPimText(password, pimText)
-        closeMountedVolume()
+        withHeaderTarget(volumePath, onHandle, onEntries, onStatus) { resolved, sourceUri, _ ->
         beginWork("Restoring volume header…")
         Thread {
             val temps = mutableListOf<File>()
@@ -2823,15 +2928,17 @@ class MainActivity : AppCompatActivity() {
                     temps.map { it.absolutePath }.toTypedArray()
                 )
                 backup.delete()
+                val commit = commitHeaderToSource(rc, resolved, sourceUri)
                 runOnUiThread {
                     endWork()
                     onHandle(0)
                     onEntries(emptyList())
                     onStatus(
-                        if (rc == 0)
+                        headerToolStatus(
+                            rc,
+                            commit,
                             "Restored volume header. Open with the password that was current when the backup was made."
-                        else
-                            headerErrorMessage(rc)
+                        )
                     )
                 }
             } catch (_: Exception) {
@@ -2843,6 +2950,7 @@ class MainActivity : AppCompatActivity() {
                 temps.forEach { KeyfileIo.wipe(it) }
             }
         }.start()
+        }
     }
 
     private fun copyContainerAsync(uri: Uri, onDone: (String) -> Unit) {
@@ -3172,7 +3280,7 @@ class MainActivity : AppCompatActivity() {
                         refreshDocumentRoots()
                         activeMountIndexState.intValue = next.lastIndex
                         headerKeyfileUrisState.value = keyfileUris
-                        rememberUnlock(text, pimText)
+                        rememberUnlock(text, pimText, uriKey)
                         wipeUnlockForm()
                         onHandle(result)
                         onEntries(files)
@@ -3206,7 +3314,7 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun handleIncoming(intent: Intent?) {
+    internal fun handleIncoming(intent: Intent?) {
         if (intent == null) return
         if (PanicIntents.isPanicRequest(intent)) {
             // This activity is exported. Any app could send this, so it never
@@ -3651,11 +3759,12 @@ class MainActivity : AppCompatActivity() {
                     val dlt = NativeBridge.deleteFile(handle, volumePath)
                     deletedInVolume = dlt == 0
                 }
+                val saveWarning = if (deletedInVolume) autoSaveSaveWarning(setOf(handle)) else null
                 runOnUiThread {
                     endWork()
                     when {
                         move && deletedInVolume -> {
-                            onStatus("Moved ${entry.name} to the device.")
+                            onStatus(withSaveWarning("Moved ${entry.name} to the device.", saveWarning))
                             loadDir(handle, dirPath, onEntries, onStatus, quiet = true)
                         }
                         move -> onStatus("Copied ${entry.name} to the device, but could not remove it from the volume.")
@@ -3759,11 +3868,12 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             val cancelled = transferQueue.cancelRequested && copied < toCopy.size && lastError == null
+            val saveWarning = if (moved > 0) autoSaveSaveWarning(setOf(handle)) else null
             runOnUiThread {
                 clearTransferQueue()
                 endWork()
                 onStatus(
-                    when {
+                    withSaveWarning(when {
                         cancelled && copied == 0 -> "Queue cancelled."
                         cancelled -> "Copied $copied of ${toCopy.size} file(s). Queue cancelled."
                         lastError != null && copied == 0 -> lastError
@@ -3775,7 +3885,7 @@ class MainActivity : AppCompatActivity() {
                             "Copied $copied file(s) to the device."
                         else ->
                             "Copied $copied of ${toCopy.size} file(s) to the device. $lastError"
-                    }
+                    }, saveWarning)
                 )
                 if (move && moved > 0) loadDir(handle, dirPath, onEntries, onStatus, quiet = true)
             }
@@ -3894,7 +4004,7 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun renameVaultEntry(
+    internal fun renameVaultEntry(
         handle: Long,
         dirPath: String,
         entry: VaultEntry,
@@ -3905,18 +4015,20 @@ class MainActivity : AppCompatActivity() {
         beginWork("Renaming ${entry.name}…")
         Thread {
             val rc = NativeBridge.renameFile(handle, joinDir(dirPath, entry.name), newName)
+            // #55: save the change to the picked file now, like mkdir does.
+            val saveWarning = if (rc == 0) autoSaveSaveWarning(setOf(handle)) else null
             runOnUiThread {
                 endWork()
                 if (rc != 0) onStatus(importErrorMessage(entry.name, rc, handle))
                 else {
-                    onStatus("Renamed ${entry.name} to $newName.")
+                    onStatus(withSaveWarning("Renamed ${entry.name} to $newName.", saveWarning))
                     loadDir(handle, dirPath, onEntries, onStatus, quiet = true)
                 }
             }
         }.start()
     }
 
-    private fun deleteVaultEntry(
+    internal fun deleteVaultEntry(
         handle: Long,
         dirPath: String,
         entry: VaultEntry,
@@ -3927,6 +4039,7 @@ class MainActivity : AppCompatActivity() {
         Thread {
             val path = joinDir(dirPath, entry.name)
             val rc = if (entry.isDir) NativeBridge.rmdir(handle, path) else NativeBridge.deleteFile(handle, path)
+            val saveWarning = if (rc == 0) autoSaveSaveWarning(setOf(handle)) else null
             runOnUiThread {
                 endWork()
                 if (rc != 0) {
@@ -3935,14 +4048,14 @@ class MainActivity : AppCompatActivity() {
                         else importErrorMessage(entry.name, rc, handle)
                     )
                 } else {
-                    onStatus("Deleted ${entry.name}.")
+                    onStatus(withSaveWarning("Deleted ${entry.name}.", saveWarning))
                     loadDir(handle, dirPath, onEntries, onStatus, quiet = true)
                 }
             }
         }.start()
     }
 
-    private fun wipeFreeSpace(
+    internal fun wipeFreeSpace(
         handle: Long,
         dirPath: String,
         onEntries: (List<VaultEntry>) -> Unit,
@@ -3955,6 +4068,7 @@ class MainActivity : AppCompatActivity() {
         beginWork("Wiping free space…")
         Thread {
             val rc = NativeBridge.wipeFreeSpace(handle)
+            val saveWarning = if (rc == 0) autoSaveSaveWarning(setOf(handle)) else null
             runOnUiThread {
                 endWork()
                 if (rc != 0) {
@@ -3965,7 +4079,12 @@ class MainActivity : AppCompatActivity() {
                             "Could not wipe free space (code $rc). Read-only volumes refuse this."
                     )
                 } else {
-                    onStatus("Wiped unused FAT clusters. Deleted file contents in free space are overwritten.")
+                    onStatus(
+                        withSaveWarning(
+                            "Wiped unused FAT clusters. Deleted file contents in free space are overwritten.",
+                            saveWarning
+                        )
+                    )
                     loadDir(handle, dirPath, onEntries, onStatus, quiet = true)
                 }
             }
@@ -3982,20 +4101,13 @@ class MainActivity : AppCompatActivity() {
         onEntries: (List<VaultEntry>) -> Unit,
         onStatus: (String) -> Unit
     ) {
-        val resolved = ensureContainerPath(volumePath, containerUriState.value)
-        if (resolved.isEmpty()) {
-            onStatus(
-                if (volumePath.isEmpty() && containerUriState.value == null)
-                    "Choose a container first."
-                else
-                    "Could not read the container file. Choose it again from Files."
-            )
+        if (volumePath.isEmpty() && containerUriState.value == null) {
+            onStatus("Choose a container first.")
             return
         }
-        if (resolved != volumePath) pathState.value = resolved
         val text = unlockPassword(password, useTextPassword)
         val pimUsed = unlockPimText(password, pimText)
-        closeMountedVolume()
+        withHeaderTarget(volumePath, onHandle, onEntries, onStatus) { resolved, sourceUri, _ ->
         beginWork("Restoring from the embedded backup header…")
         Thread {
             val temps = mutableListOf<File>()
@@ -4016,15 +4128,17 @@ class MainActivity : AppCompatActivity() {
                     pimUsed.toIntOrNull() ?: 0,
                     temps.map { it.absolutePath }.toTypedArray()
                 )
+                val commit = commitHeaderToSource(rc, resolved, sourceUri)
                 runOnUiThread {
                     endWork()
                     onHandle(0)
                     onEntries(emptyList())
                     onStatus(
-                        if (rc == 0)
+                        headerToolStatus(
+                            rc,
+                            commit,
                             "Restored from embedded backup header. Open with the same password, PIM, and keyfiles."
-                        else
-                            headerErrorMessage(rc)
+                        )
                     )
                 }
             } catch (_: Exception) {
@@ -4036,6 +4150,7 @@ class MainActivity : AppCompatActivity() {
                 temps.forEach { KeyfileIo.wipe(it) }
             }
         }.start()
+        }
     }
 
     private fun parseEntry(line: String): VaultEntry? {
@@ -4272,6 +4387,21 @@ class MainActivity : AppCompatActivity() {
     private fun copyFileToUri(src: File, uri: Uri): Boolean = saveCacheToUri(src, uri, null) == SaveBack.SAVED
 
     /**
+     * #80: save a generated keyfile or a header backup to [uri]. "Saved" only
+     * when every byte is on the destination and read back (same path as the
+     * Create save); a stream that never opens is a failure, not a success.
+     */
+    internal fun saveToolFile(file: File, uri: Uri): String {
+        val ok = try {
+            file.isFile && file.length() > 0L && copyFileToUri(file, uri)
+        } catch (_: Exception) {
+            false
+        }
+        return if (ok) "Saved ${file.name}."
+        else "Could not save ${file.name}. The file the picker made may be empty; delete it and try again."
+    }
+
+    /**
      * Save [src] over the document at [uri]. With [expected], the source must
      * still match what was copied in (see [SafeSave.Fingerprint]); a drive
      * that is gone is MISSING, a source changed elsewhere is CHANGED, and in
@@ -4361,7 +4491,7 @@ class MainActivity : AppCompatActivity() {
         return false
     }
 
-    private fun copyToCache(uri: Uri): String {
+    internal fun copyToCache(uri: Uri): String {
         lastContainerCopyError = ""
         val display = ShareHelper.displayName(this, uri) ?: "volume.hc"
         val name = ShareHelper.sanitizeDisguiseName(display)

@@ -18,5 +18,6 @@ import org.junit.runners.Suite
     NewFeaturesUiWalkTest::class,
     MoreCasesUiWalkTest::class,
     PanicIntentIgnoredTest::class,
+    HeaderSaveTruthTest::class,
 )
 class UiWalkSuite

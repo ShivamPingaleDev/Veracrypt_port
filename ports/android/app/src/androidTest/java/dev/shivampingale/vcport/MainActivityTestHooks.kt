@@ -375,3 +375,64 @@ fun MainActivity.testingVolumeInfo(): String? {
     return NativeBridge.volumeInfo(handle)
 }
 
+
+/**
+ * #44/#55: select [file] the way a Files pick does: the app works on a copy
+ * in its cache and [file] is the source it must save back to.
+ */
+fun MainActivity.testingSelectContainerCopy(file: File): Boolean {
+    val uri = Uri.fromFile(file)
+    val cache = copyToCache(uri)
+    if (cache.isEmpty()) return false
+    val done = CountDownLatch(1)
+    runOnUiThread {
+        try {
+            pathState.value = cache
+            containerUriState.value = uri
+            containerLabelState.value = file.name
+            incomingState.value = null
+            statusState.value = "Selected ${file.name}. Open volume to browse folders here."
+            tabState.intValue = 0
+        } finally {
+            done.countDown()
+        }
+    }
+    return done.await(5, TimeUnit.SECONDS)
+}
+
+/** #64: a file arrives (share / Open with) while a volume may be mounted. */
+fun MainActivity.testingReceiveFile(file: File) {
+    val done = CountDownLatch(1)
+    runOnUiThread {
+        try {
+            handleIncoming(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.fromFile(file)))
+        } finally {
+            done.countDown()
+        }
+    }
+    done.await(10, TimeUnit.SECONDS)
+}
+
+/** #55: the same calls the Mounted tab's Rename, Delete, and Wipe free space make. */
+fun MainActivity.testingRenameNamed(name: String, newName: String) {
+    runOnUiThread {
+        val entry = entriesState.value.firstOrNull { it.name == name } ?: return@runOnUiThread
+        renameVaultEntry(handleState.value, dirPathState.value, entry, newName,
+            { entriesState.value = it }, { statusState.value = it })
+    }
+}
+
+fun MainActivity.testingDeleteNamed(name: String) {
+    runOnUiThread {
+        val entry = entriesState.value.firstOrNull { it.name == name } ?: return@runOnUiThread
+        deleteVaultEntry(handleState.value, dirPathState.value, entry,
+            { entriesState.value = it }, { statusState.value = it })
+    }
+}
+
+fun MainActivity.testingWipeFreeSpace() {
+    runOnUiThread {
+        wipeFreeSpace(handleState.value, dirPathState.value,
+            { entriesState.value = it }, { statusState.value = it })
+    }
+}

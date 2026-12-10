@@ -129,6 +129,12 @@ final class VcPortTesting {
     var fireIdleTimeout: () -> Void = {}
     var panicWipe: () -> Void = {}
     var volumeOpen: () -> Bool = { false }
+    var pickContainer: (URL) -> Void = { _ in }
+    var receiveFile: (URL) -> Void = { _ in }
+    var containerCachePath: () -> String? = { nil }
+    var mountedCount: () -> Int = { 0 }
+    var renameSelected: (String) -> Void = { _ in }
+    var deleteSelected: () -> Void = {}
     var busy: () -> Bool = { false }
     var hashSelected: (String) -> Void = { _ in }
     var shareSelected: () -> Void = {}

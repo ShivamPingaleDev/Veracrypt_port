@@ -138,3 +138,82 @@ class PlaintextLeftoverTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HeaderAndSaveTruthTests(unittest.TestCase):
+    """Medium bundle 1: #41 #44 #55 #64 #80. Behaviour is tested natively
+    (test_header_commit_main.cpp), in HeaderCommitTest (JVM), and in the
+    Android/iOS walks (HeaderSaveTruthTest). These keep the pieces wired."""
+
+    def test_native_builds_both_headers_before_writing(self) -> None:
+        src = read("ports/shared/vc_mobile.cpp")
+        reenc = src[src.index("static int ReEncryptOpened"):src.index("int vc_change_header")]
+        self.assertNotIn("ReEncryptHeader", reenc)
+        self.assertLess(reenc.index("EncryptHeaderCopy (header, password, pim, kdf, backup)"), reenc.index("CommitHeaders"))
+        restore = src[src.index("int vc_restore_headers"):src.index("int vc_generate_keyfile")]
+        self.assertIn("CommitHeaders (volume", restore)
+        self.assertNotIn("volume.Write (newHeader)", restore)
+        commit = src[src.index("static int CommitHeaders"):src.index("static int EncryptHeaderCopy")]
+        self.assertLess(commit.index("WriteHeaderSlot (file, backupOffset, backup)"),
+                        commit.index("WriteHeaderSlot (file, primaryOffset, primary)"),
+                        "backup slot first, primary is the commit point")
+        self.assertIn("HeaderSlotMatches", commit)
+
+    def test_fault_hooks_never_reach_phone_builds(self) -> None:
+        src = read("ports/shared/vc_mobile.cpp")
+        hook = src.index("void vc_testing_set_header_fault")
+        guard = src.rindex("#ifdef VC_TEST_FAULTS", 0, hook)
+        self.assertNotIn("#endif", src[guard:hook])
+        self.assertNotIn("#else", src[guard:hook])
+        cmake = read("ports/shared/CMakeLists.txt")
+        define = cmake.index("VC_TEST_FAULTS=1")
+        branch = cmake.rindex("elseif(NOT CMAKE_SYSTEM_NAME STREQUAL \"iOS\")", 0, define)
+        self.assertGreater(branch, cmake.index("if(ANDROID)\n\tadd_library(vcport SHARED"))
+        self.assertIn("vc_header_commit_test", read("ports/shared/run_native_sanitized.sh"))
+
+    def test_header_tools_report_success_only_after_save(self) -> None:
+        kt = read(KT + "MainActivity.kt")
+        body = kt[kt.index("internal fun runChangeHeader("):kt.index("private class HeaderCommitResult")]
+        self.assertNotIn("closeMountedVolume()", body)
+        self.assertIn("withHeaderTarget(", body)
+        self.assertLess(body.index("commitHeaderToSource(rc"), body.index("rememberUnlock("))
+        self.assertIn("HeaderCommit.succeeded(commit.outcome)", body)
+        for fn in ("internal fun backupVolumeHeader(", "private fun restoreVolumeHeader(", "internal fun restoreEmbeddedHeader("):
+            seg = kt[kt.index(fn):kt.index("}.start()", kt.index(fn))]
+            self.assertNotIn("closeMountedVolume()", seg, fn)
+            self.assertIn("withHeaderTarget(", seg, fn)
+        swift = read("ports/ios/VCPort/ContentView.swift")
+        ios = swift[swift.index("func runChangeHeader("):swift.index("func headerToolStatus(")]
+        self.assertNotIn("closeVolume()", ios)
+        self.assertLess(ios.index("commitHeaderToPicked(rc"), ios.index("rememberUnlock("))
+        self.assertNotIn("saveHeaderChangeToPicked", swift)
+
+    def test_remembered_secret_is_bound_to_its_container(self) -> None:
+        kt = read(KT + "MainActivity.kt")
+        self.assertIn("rememberUnlock(text, pimText, uriKey)", kt)
+        self.assertIn("if (rememberedSecretApplies()) lastUnlockPassword else", kt)
+        swift = read("ports/ios/VCPort/ContentView.swift")
+        self.assertIn("rememberedSecretApplies ? lastUnlockPassword", swift)
+        self.assertIn("key: HeaderCommit.key(picked?.source ?? sourceURL)", swift)
+
+    def test_every_volume_change_autosaves(self) -> None:
+        kt = read(KT + "MainActivity.kt")
+        for fn in ("internal fun renameVaultEntry(", "internal fun deleteVaultEntry(", "internal fun wipeFreeSpace(",
+                   "private fun exportToDevice(", "private fun exportManyToDevice("):
+            start = kt.index(fn)
+            seg = kt[start:kt.index("}.start()", start)]
+            self.assertIn("autoSaveSaveWarning(setOf(handle))", seg, fn)
+        swift = read("ports/ios/VCPort/ContentView.swift")
+        for fn in ("func renameSelected(", "func deleteSelected(", "func wipeFreeSpace(", "func exportToDevice("):
+            start = swift.index(fn)
+            seg = swift[start:swift.index("\n    func ", start + 10)]
+            self.assertTrue("autoSaveThenReport(" in seg or "autoSaveSaveWarning(" in seg, fn)
+
+    def test_tool_saver_checks_the_write(self) -> None:
+        kt = read(KT + "MainActivity.kt")
+        saver = kt[kt.index("val toolSaver ="):kt.index("val restoreHeaderPicker")]
+        self.assertNotIn("openOutputStream", saver)
+        self.assertIn("saveToolFile(file, uri)", saver)
+        fn = kt[kt.index("internal fun saveToolFile("):]
+        fn = fn[:fn.index("\n    }\n")]
+        self.assertIn("copyFileToUri(file, uri)", fn)

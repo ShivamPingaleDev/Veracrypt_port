@@ -7,7 +7,7 @@
 #   ports/shared/run_native_sanitized.sh vc_volume_test   # one test only
 #
 # Tests: vc_crypto_safety_test, vc_volume_test, vc_lifecycle_test,
-# vc_otg_usb_test (CMake), the wrap test, and the crypto-safety script
+# vc_otg_usb_test, vc_header_commit_test (CMake), the wrap test, and the crypto-safety script
 # (which also compiles android_jni.cpp against the host JNI shim).
 #
 # -fno-sanitize=alignment: upstream VeraCrypt src/ (VolumeHeader.cpp,
@@ -42,7 +42,7 @@ export UBSAN_OPTIONS="${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1}"
 export VC_ASAN=1
 export VC_LEAK_DIR="${VC_LEAK_DIR:-$WORK/logs}"
 
-CMAKE_TESTS="vc_crypto_safety_test vc_volume_test vc_lifecycle_test vc_otg_usb_test"
+CMAKE_TESTS="vc_crypto_safety_test vc_volume_test vc_lifecycle_test vc_otg_usb_test vc_header_commit_test"
 ONLY="${1:-}"
 
 cmake -S "$SHARED" -B "$WORK/cmake" -DVC_SRC="$SRC" \
