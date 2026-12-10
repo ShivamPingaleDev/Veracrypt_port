@@ -66,7 +66,9 @@ class Phase3FatFolderTests(unittest.TestCase):
         self.assertIn("VC_LIST_UI_MAX", header)
         self.assertIn("vc_list_dir_from", header)
         self.assertNotIn("VcDirEntry entries[128]", mobile)
-        self.assertIn("32768", mobile)
+        # Path lookup reads the whole directory (FAT limit 65536 entries)
+        # and refuses one it cannot read whole (#50 #70).
+        self.assertIn("VC_FAT_DIR_MAX = 65536 * 32", mobile)
         self.assertIn('strcmp (out, "..")', mobile)
 
     def test_volume_fixture_covers_folders(self) -> None:

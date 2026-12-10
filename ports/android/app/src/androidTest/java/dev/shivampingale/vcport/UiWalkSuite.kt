@@ -20,5 +20,6 @@ import org.junit.runners.Suite
     PanicIntentIgnoredTest::class,
     HeaderSaveTruthTest::class,
     WrongEntryTest::class,
+    FsWriteOrderTest::class,
 )
 class UiWalkSuite

@@ -105,7 +105,7 @@ object NativeBridge {
     external fun progressPhase(): String
 
     /**
-     * True for a volume handle, false for an openVolume error code (0, -1..-11).
+     * True for a volume handle, false for an openVolume error code (0, -1..-12).
      * Handles are opaque native tokens, not addresses: always odd and at least
      * 1024 away from zero. Same check as jni_live_handle in android_jni.cpp.
      */

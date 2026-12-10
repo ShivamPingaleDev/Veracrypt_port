@@ -59,6 +59,10 @@ final class VcPortTesting {
     var hiddenCreatePassword: () -> String = { "" }
     var basketEmpty: () -> Bool = { true }
     var entryNames: () -> [String] = { [] }
+    /// The texts the app shows for a filesystem error code (#50 #70: -12).
+    var listErrorText: (Int32) -> String = { _ in "" }
+    var importErrorText: (String, Int32) -> String = { _, _ in "" }
+    var extractErrorText: (String, Int32) -> String = { _, _ in "" }
     var volumeInfo: () -> String? = { nil }
     var keyfileURLs: () -> [URL] = { [] }
     var containerName: () -> String = { "" }
