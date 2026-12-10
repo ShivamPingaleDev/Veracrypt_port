@@ -352,6 +352,32 @@ static void workers_note_closed (void)
 	stop_pool_if_idle_unlocked ();
 }
 
+/* The header decides where the data area sits (EncryptedAreaStart,
+ * VolumeDataSize) and upstream Volume::Open trusts it. A crafted or damaged
+ * header could point the data area at the header groups or past the end of
+ * the file, and every later write would land there. A VeraCrypt file
+ * container (normal or nested) always keeps its data between the front
+ * header group and the backup header group, in whole sectors. */
+static bool data_area_fits (uint64 hostSize, uint64 dataStart, uint64 dataSize, uint32 sectorSize)
+{
+	const uint64 group = TC_VOLUME_HEADER_GROUP_SIZE;
+	if (sectorSize == 0 || dataSize == 0 || hostSize < 2 * group)
+		return false;
+	if (dataStart < group || dataStart % sectorSize != 0 || dataSize % sectorSize != 0)
+		return false;
+	const uint64 limit = hostSize - group;
+	return dataStart <= limit && dataSize <= limit - dataStart;
+}
+
+static bool volume_geometry_ok (const shared_ptr <Volume> &volume)
+{
+	if (!volume || !volume->GetLayout () || !volume->GetHeader ())
+		return false;
+	return data_area_fits (volume->GetHostSize (),
+		volume->GetLayout ()->GetDataOffset (volume->GetHostSize ()),
+		volume->GetSize (), (uint32) volume->GetSectorSize ());
+}
+
 static shared_ptr <KeyfileList> MakeKeyfilesFrom (const char *const *keyfiles, size_t count)
 {
 	if (!keyfiles || count == 0)
@@ -445,6 +471,13 @@ VcVolume *vc_open (const VcOpenOptions *options, int *error)
 			VolumeType::Unknown,
 			options->use_backup_header != 0,
 			false);
+		if (!volume_geometry_ok (volume))
+		{
+			volume->Close ();
+			if (error)
+				*error = VC_ERR_FORMAT;
+			return nullptr;
+		}
 
 		std::unique_ptr <VcVolume> handle (new VcVolume);
 		handle->volume = volume;
@@ -619,6 +652,13 @@ int vc_read (VcVolume *volume, uint64_t offset, void *buffer, size_t size)
 		return VC_ERR_ARGUMENT;
 	if (size == 0)
 		return VC_OK;
+	/* Never reach outside the data area: no wrap-around offset can land on
+	 * a header, and no read runs into the backup header group. */
+	{
+		const uint64_t vsize = volume->volume->GetSize ();
+		if (offset > vsize || (uint64_t) size > vsize - offset)
+			return VC_ERR_ARGUMENT;
+	}
 	if (IoFault (VC_IO_READ))
 		return VC_ERR_IO;
 	try
@@ -654,6 +694,13 @@ int vc_write (VcVolume *volume, uint64_t offset, const void *buffer, size_t size
 		return VC_ERR_ARGUMENT;
 	if (size == 0)
 		return VC_OK;
+	/* Never reach outside the data area: no wrap-around offset can land on
+	 * a header, and no read runs into the backup header group. */
+	{
+		const uint64_t vsize = volume->volume->GetSize ();
+		if (offset > vsize || (uint64_t) size > vsize - offset)
+			return VC_ERR_ARGUMENT;
+	}
 	if (IoFault (VC_IO_WRITE))
 		return VC_ERR_IO;
 	try
@@ -2944,6 +2991,10 @@ int vc_create_volume (const VcCreateOptions *options)
 		pwLen = strlen (options->password);
 	if (pwLen == 0 && options->keyfile_count == 0)
 		return VC_ERR_ARGUMENT;
+	/* Desktop VeraCrypt caps passwords at 128 UTF-8 bytes. Say so as a bad
+	 * argument, not as a wrong password. */
+	if (pwLen > VolumePassword::MaxSize)
+		return VC_ERR_ARGUMENT;
 
 	const uint64 hiddenSize = options->hidden_size_bytes;
 	const char *hiddenPw = options->hidden_password ? options->hidden_password : "";
@@ -2954,9 +3005,13 @@ int vc_create_volume (const VcCreateOptions *options)
 	{
 		if (hiddenSize < 2ull * 1024ull * 1024ull)
 			return VC_ERR_ARGUMENT;
-		if (hiddenSize + TC_TOTAL_VOLUME_HEADERS_SIZE + 2ull * 1024ull * 1024ull > options->size_bytes)
+		/* Written so a huge hiddenSize cannot wrap around and pass. */
+		const uint64 reserve = TC_TOTAL_VOLUME_HEADERS_SIZE + 2ull * 1024ull * 1024ull;
+		if (options->size_bytes < reserve || hiddenSize > options->size_bytes - reserve)
 			return VC_ERR_ARGUMENT;
 		if (hiddenPwLen == 0 && options->hidden_keyfile_count == 0)
+			return VC_ERR_ARGUMENT;
+		if (hiddenPwLen > VolumePassword::MaxSize)
 			return VC_ERR_ARGUMENT;
 	}
 
@@ -3111,6 +3166,11 @@ static shared_ptr <Volume> OpenWritableVolume (const char *path, const char *pas
 		VolumeType::Unknown,
 		useBackup != 0,
 		false);
+	if (!volume_geometry_ok (volume))
+	{
+		volume->Close ();
+		throw ParameterIncorrect (SRC_POS);
+	}
 	return volume;
 }
 
@@ -3284,8 +3344,14 @@ int vc_change_header (const VcChangeHeaderOptions *options)
 	}
 	if (newLen == 0 && options->new_keyfile_count == 0)
 		return VC_ERR_ARGUMENT;
+	if (newLen > VolumePassword::MaxSize)
+		return VC_ERR_ARGUMENT;
 	try
 	{
+		/* Header tools write key material: refuse on a broken build, exactly
+		 * like open and create. */
+		if (ensure_official_self_test () != VC_OK)
+			return VC_ERR_SELFTEST;
 		WorkerUse workers;
 		shared_ptr <Volume> volume = OpenWritableVolume (options->path, pw, pwLen, options->pim,
 			options->keyfiles, options->keyfile_count, options->use_backup_header);
@@ -3329,6 +3395,8 @@ int vc_backup_headers (const char *volume_path, const char *backup_path,
 		password_len = strlen (password);
 	try
 	{
+		if (ensure_official_self_test () != VC_OK)
+			return VC_ERR_SELFTEST;
 		WorkerUse workers;
 		shared_ptr <Volume> volume = OpenWritableVolume (volume_path, password ? password : "",
 			password_len, pim, keyfiles, keyfile_count, 0);
@@ -3375,6 +3443,24 @@ int vc_backup_headers (const char *volume_path, const char *backup_path,
 	}
 }
 
+/* VolumeHeader keeps the master key private. Its data-area cipher is keyed
+ * with it, so two headers share a master key exactly when they encrypt the
+ * same test sector the same way. */
+static bool same_master_key (const shared_ptr <VolumeHeader> &a, const shared_ptr <VolumeHeader> &b)
+{
+	shared_ptr <VeraCrypt::EncryptionAlgorithm> ea = a ? a->GetEncryptionAlgorithm () : shared_ptr <VeraCrypt::EncryptionAlgorithm> ();
+	shared_ptr <VeraCrypt::EncryptionAlgorithm> eb = b ? b->GetEncryptionAlgorithm () : shared_ptr <VeraCrypt::EncryptionAlgorithm> ();
+	if (!ea || !eb || ea->GetName (true) != eb->GetName (true))
+		return false;
+	const size_t unit = ENCRYPTION_DATA_UNIT_SIZE;
+	SecureBuffer x (unit * 2), y (unit * 2);
+	for (size_t i = 0; i < x.Size (); ++i)
+		x.Ptr ()[i] = y.Ptr ()[i] = (uint8) i;
+	ea->EncryptSectors (x.Ptr (), 1, 2, unit);
+	eb->EncryptSectors (y.Ptr (), 1, 2, unit);
+	return memcmp (x.Ptr (), y.Ptr (), x.Size ()) == 0;
+}
+
 int vc_restore_headers (const char *volume_path, const char *backup_path,
 	const char *password, size_t password_len, int pim,
 	const char *const *keyfiles, size_t keyfile_count)
@@ -3385,6 +3471,8 @@ int vc_restore_headers (const char *volume_path, const char *backup_path,
 		password_len = strlen (password);
 	try
 	{
+		if (ensure_official_self_test () != VC_OK)
+			return VC_ERR_SELFTEST;
 		WorkerUse workers;
 		shared_ptr <VolumePassword> pw (new VolumePassword (
 			reinterpret_cast <const uint8 *> (password ? password : ""), password_len));
@@ -3456,6 +3544,45 @@ int vc_restore_headers (const char *volume_path, const char *backup_path,
 		else
 			found.reset (new VolumeLayoutV2Normal ());
 
+		File volume;
+		volume.Open (volume_path, File::OpenReadWrite, File::ShareNone);
+		const uint64 hostSize = volume.Length ();
+
+		/* Check before writing anything. (1) The header must describe a data
+		 * area that fits this file, between the header groups. A backup of
+		 * a bigger or smaller volume fails here. */
+		if (!data_area_fits (hostSize, header->GetEncryptedAreaStart (), header->GetVolumeDataSize (),
+			header->GetSectorSize ()))
+			return VC_ERR_FORMAT;
+
+		/* (2) If the slot we are about to overwrite still opens with this
+		 * password, it must hold the same master key. Otherwise the backup
+		 * belongs to another volume and writing it would make this volume's
+		 * data unreadable for good. */
+		{
+			SecureBuffer current (TC_VOLUME_HEADER_SIZE);
+			const int primaryOff = found->GetHeaderOffset ();
+			if (primaryOff >= 0)
+				volume.SeekAt ((uint64) primaryOff);
+			else
+				volume.SeekEnd (primaryOff);
+			if (volume.Read (current) == TC_VOLUME_HEADER_SIZE)
+			{
+				shared_ptr <VolumeLayout> probe (new VolumeLayoutV2Normal ());
+				shared_ptr <VolumeHeader> live = probe->GetHeader ();
+				if (live->Decrypt (current, *pw, pim, shared_ptr <Pkcs5Kdf> (),
+					probe->GetSupportedKeyDerivationFunctions (),
+					probe->GetSupportedEncryptionAlgorithms (),
+					probe->GetSupportedEncryptionModes ()))
+				{
+					if (!same_master_key (live, header)
+						|| live->GetEncryptedAreaStart () != header->GetEncryptedAreaStart ()
+						|| live->GetVolumeDataSize () != header->GetVolumeDataSize ())
+						return VC_ERR_FORMAT;
+				}
+			}
+		}
+
 		shared_ptr <Pkcs5Kdf> kdf = header->GetPkcs5Kdf ();
 		/* Build both headers before touching the volume (issue #41). */
 		const bool hasBackup = found->HasBackupHeader ();
@@ -3473,8 +3600,6 @@ int vc_restore_headers (const char *volume_path, const char *backup_path,
 				return rc;
 		}
 
-		File volume;
-		volume.Open (volume_path, File::OpenReadWrite, File::ShareNone);
 		rc = CommitHeaders (volume, found->GetHeaderOffset (), newHeader,
 			hasBackup, found->GetBackupHeaderOffset (), newBackup);
 		volume.Close ();
