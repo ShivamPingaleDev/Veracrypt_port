@@ -181,8 +181,13 @@ if(ANDROID)
 elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
 	find_package(Threads REQUIRED)
 	target_link_libraries(vc_mobile PRIVATE Threads::Threads)
+	# Host builds are test builds: enable header fault injection (issue #41).
+	# Phone builds (Android, iOS) never reach this branch.
+	target_compile_definitions(vc_mobile PUBLIC VC_TEST_FAULTS=1)
 	add_executable(vc_volume_test test_volume_main.cpp)
 	target_link_libraries(vc_volume_test PRIVATE vc_mobile Threads::Threads)
+	add_executable(vc_header_commit_test test_header_commit_main.cpp)
+	target_link_libraries(vc_header_commit_test PRIVATE vc_mobile Threads::Threads)
 	if(VC_PORT_OTG)
 		add_executable(vc_otg_usb_test test_otg_usb_main.cpp)
 		target_link_libraries(vc_otg_usb_test PRIVATE vc_mobile Threads::Threads)

@@ -304,7 +304,7 @@ class Phase5IosTests(unittest.TestCase):
         self.assertIn("outcome == .failed", save)
         self.assertIn("NSFileCoordinator", sync)
         # Header changes reach the picked file, not only the app copy.
-        self.assertIn("saveHeaderChangeToPicked(success)", view)
+        self.assertIn("commitHeaderToPicked(rc, cache: cache, picked: picked)", view)
         # #71: originals are deleted only after the container is saved.
         imp = view.split("func importFromDevice")[1].split("func copySelectedToDevice")[0]
         self.assertLess(imp.index("autoSaveSaveWarning"), imp.index("removeItem(at: url)"))

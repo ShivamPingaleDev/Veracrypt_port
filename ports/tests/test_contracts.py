@@ -522,9 +522,9 @@ class AndroidHighThreatTests(unittest.TestCase):
         self.assertIn("lastUnlockPassword", view)
         self.assertIn("private fun wipeUnlockForm()", main)
         self.assertIn("func wipeUnlockForm()", view)
-        self.assertIn("rememberUnlock(text, pimText)", main)
-        self.assertIn("rememberUnlock(text, pimText)", view)
-        android_open = main.split("private fun openVolumeWithFactors")[1].split("private fun handleIncoming")[0]
+        self.assertIn("rememberUnlock(text, pimText, uriKey)", main)
+        self.assertIn("rememberUnlock(text, pimText, key:", view)
+        android_open = main.split("private fun openVolumeWithFactors")[1].split("internal fun handleIncoming")[0]
         self.assertNotIn("unlockPassword(", android_open)
         self.assertIn("wipeUnlockForm()", android_open)
         ios_open = view.split("func startOpenVolume()")[1].split("func wipeFile")[0]
@@ -584,7 +584,7 @@ class AndroidHighThreatTests(unittest.TestCase):
         self.assertIn("sessionResetPulseState.intValue++", complete)
         self.assertIn('File(cacheDir, "containers")', main)
         self.assertIn("KeyfileIo.uniqueNamed", main)
-        copy = main.split("private fun copyToCache")[1].split("\n}")[0]
+        copy = main.split("internal fun copyToCache")[1].split("\n}")[0]
         self.assertIn("uniqueNamed", copy)
         self.assertNotIn("File(cacheDir, name)", copy)
         ios_save = view.split("SystemFiles.exportCopy(url: dest)")[1].split("func openVolume()")[0]

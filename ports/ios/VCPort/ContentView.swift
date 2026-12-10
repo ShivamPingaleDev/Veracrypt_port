@@ -40,6 +40,8 @@ struct ContentView: View {
     @State var password = ""
     @State var lastUnlockPassword = ""
     @State var lastUnlockPim = "0"
+    /// #64: the container the remembered secret unlocked (its source path).
+    @State var lastUnlockKey = ""
     @State var pim = "0"
     @State var useTextPassword = true
     @State var keyfileURLs: [URL] = []
@@ -995,7 +997,7 @@ struct ContentView: View {
                     listTruncated = truncated
                     selectedNames = []
                     headerKeyfileURLs = keys
-                    rememberUnlock(text, pimText)
+                    rememberUnlock(text, pimText, key: HeaderCommit.key(picked?.source ?? sourceURL))
                     wipeUnlockForm()
                     mounted = true
                     selectedTab = 2
@@ -2044,12 +2046,14 @@ struct ContentView: View {
                                 deleted += 1
                             }
                         }
-                        if deleted == dests.count {
-                            status = "Moved \(dests.count) file(s) to the device."
+                        let base = deleted == dests.count
+                            ? "Moved \(dests.count) file(s) to the device."
+                            : "Copied \(dests.count) file(s) to the device, but could not remove \(dests.count - deleted) from the volume."
+                        status = base
+                        if deleted > 0 {
                             reloadDir()
-                        } else {
-                            status = "Copied \(dests.count) file(s) to the device, but could not remove \(dests.count - deleted) from the volume."
-                            if deleted > 0 { reloadDir() }
+                            // #55: the move out changed the volume; save it to the picked file now.
+                            autoSaveThenReport(handle, base: base)
                         }
                     } else {
                         status = dests.count == 1
@@ -2173,26 +2177,39 @@ struct ContentView: View {
         }
     }
 
+    /// Key of the container the header tools act on: the picked file, else the selected path.
+    var selectedContainerKey: String {
+        HeaderCommit.key(activePicked?.source ?? containerURL)
+    }
+
+    /// #64: the remembered secret is used only while its own container is selected.
+    var rememberedSecretApplies: Bool {
+        HeaderCommit.secretApplies(rememberedFor: lastUnlockKey, selected: selectedContainerKey)
+    }
+
     func unlockPassword() -> String {
         if !useTextPassword { return "" }
-        return password.isEmpty ? lastUnlockPassword : password
+        if !password.isEmpty { return password }
+        return rememberedSecretApplies ? lastUnlockPassword : ""
     }
 
     func unlockPimText() -> String {
-        if password.isEmpty && !lastUnlockPassword.isEmpty {
+        if password.isEmpty && !lastUnlockPassword.isEmpty && rememberedSecretApplies {
             return lastUnlockPim
         }
         return pim
     }
 
-    func rememberUnlock(_ password: String, _ pimText: String) {
+    func rememberUnlock(_ password: String, _ pimText: String, key: String) {
         lastUnlockPassword = password
         lastUnlockPim = pimText.isEmpty ? "0" : pimText
+        lastUnlockKey = key
     }
 
     func forgetUnlock() {
         lastUnlockPassword = ""
         lastUnlockPim = "0"
+        lastUnlockKey = ""
     }
 
     /// Clear Volume-tab unlock fields after a successful mount. Tools still uses lastUnlockPassword.
@@ -2208,10 +2225,8 @@ struct ContentView: View {
     }
 
     func currentUnlockPaths() -> (password: String, pim: String, keyfiles: [String], temps: [URL])? {
-        guard ensureContainerURL() != nil else {
-            status = AppStorageSpace.lastError.isEmpty
-                ? "Could not read the container file. Pick it again from Files."
-                : AppStorageSpace.lastError
+        guard containerURL != nil || activePicked != nil else {
+            status = "Select a container first."
             return nil
         }
         let text = unlockPassword()
@@ -2266,8 +2281,10 @@ struct ContentView: View {
     }
 
     func runChangeHeader(newPassword: String, newKdf: String, keepKeyfiles: Bool, applySessionKeyfiles: Bool = false, success: String) {
-        guard let unlock = currentUnlockPaths(), let path = containerURL?.path else { return }
-        let unlockKeys = headerKeyfileURLs.isEmpty ? unlock.keyfiles : headerKeyfileURLs.map(\.path)
+        guard let unlock = currentUnlockPaths() else { return }
+        let unlockKeys = rememberedSecretApplies && !headerKeyfileURLs.isEmpty
+            ? headerKeyfileURLs.map(\.path)
+            : unlock.keyfiles
         let text = unlock.password
         if text.isEmpty && unlockKeys.isEmpty {
             status = "Enter the current password or keyfiles above."
@@ -2286,122 +2303,196 @@ struct ContentView: View {
             return Int32(newPim) ?? 0
         }()
         let sessionKeys = unlock.keyfiles
-        closeVolume()
-        beginWork("Rewriting volume header…")
-        DispatchQueue.global(qos: .userInitiated).async {
-            let newKeys: [String]
-            if !keepKeyfiles {
-                newKeys = []
-            } else if applySessionKeyfiles {
-                newKeys = sessionKeys
-            } else {
-                newKeys = unlockKeys
-            }
-            let rc = VcMobileBridge.changeHeader(
-                path: path,
-                password: text,
-                pim: Int32(pimUsed) ?? 0,
-                keyfiles: unlockKeys,
-                backup: useBackupHeader,
-                newPassword: newPassword,
-                newPim: nextPim,
-                newKdf: newKdf,
-                newKeyfiles: newKeys
-            )
-            unlock.temps.forEach { try? FileManager.default.removeItem(at: $0) }
-            DispatchQueue.main.async {
-                endWork()
-                if rc == 0 {
-                    if !keepKeyfiles {
-                        headerKeyfileURLs = []
-                    } else if applySessionKeyfiles {
-                        headerKeyfileURLs = keyfileURLs
-                    } else {
-                        headerKeyfileURLs = headerKeyfileURLs.isEmpty ? keyfileURLs : headerKeyfileURLs
-                    }
-                    rememberUnlock(nextPassword, String(nextPim))
-                    wipeUnlockForm()
+        let sessionKeyURLs = keyfileURLs
+        let backup = useBackupHeader
+        withHeaderTarget { cache, picked, key in
+            beginWork("Rewriting volume header…")
+            DispatchQueue.global(qos: .userInitiated).async {
+                let newKeys: [String]
+                if !keepKeyfiles {
+                    newKeys = []
+                } else if applySessionKeyfiles {
+                    newKeys = sessionKeys
+                } else {
+                    newKeys = unlockKeys
                 }
-                status = rc == 0 ? success : headerErrorMessage(rc)
-                if rc == 0 { saveHeaderChangeToPicked(success) }
+                let rc = VcMobileBridge.changeHeader(
+                    path: cache.path,
+                    password: text,
+                    pim: Int32(pimUsed) ?? 0,
+                    keyfiles: unlockKeys,
+                    backup: backup,
+                    newPassword: newPassword,
+                    newPim: nextPim,
+                    newKdf: newKdf,
+                    newKeyfiles: newKeys
+                )
+                unlock.temps.forEach { try? FileManager.default.removeItem(at: $0) }
+                let result = commitHeaderToPicked(rc, cache: cache, picked: picked)
+                DispatchQueue.main.async {
+                    endWork()
+                    if result.succeeded {
+                        if !keepKeyfiles {
+                            headerKeyfileURLs = []
+                        } else if applySessionKeyfiles {
+                            headerKeyfileURLs = sessionKeyURLs
+                        } else if headerKeyfileURLs.isEmpty || lastUnlockKey != key {
+                            headerKeyfileURLs = sessionKeyURLs
+                        }
+                        rememberUnlock(nextPassword, String(nextPim), key: key)
+                        wipeUnlockForm()
+                    }
+                    status = headerToolStatus(rc, result, success: success, picked: picked)
+                }
             }
         }
     }
 
-    /// Header changes run on the app copy. Write them to the picked file
-    /// (USB drive, Files) too, or say plainly that only the copy changed.
-    /// Before this, a new password never reached a Files-picked container.
-    func saveHeaderChangeToPicked(_ success: String) {
-        guard let picked = activePicked, let cache = containerURL,
-              mountedCachePath(cache.path),
-              FileManager.default.isReadableFile(atPath: cache.path) else { return }
-        beginWork("Saving the new header to \(picked.name)…")
+    func headerToolStatus(_ rc: Int32, _ result: HeaderCommit.Result, success: String, picked: PickedContainer?) -> String {
+        switch result {
+        case .saved:
+            return picked.map { "\(success) Saved to \($0.name)." } ?? success
+        case .direct:
+            return success
+        case .nativeFailed:
+            return headerErrorMessage(rc)
+        case .notSaved(let outcome):
+            return HeaderCommit.notSaved(outcome)
+        }
+    }
+
+    /// #44: after a header rewrite of the app copy, save that copy over the
+    /// picked file (ContainerSync: baseline check, verified write, read-back)
+    /// before anything says it worked. Off the main queue. When the save
+    /// fails, the app copy is wiped so nothing opens or saves the new header
+    /// by accident; the next action copies the picked file in again.
+    func commitHeaderToPicked(_ rc: Int32, cache: URL, picked: PickedContainer?) -> HeaderCommit.Result {
+        guard rc == 0, let picked, mountedCachePath(cache.path) else {
+            return HeaderCommit.result(nativeRc: rc, needsWriteBack: false, save: nil)
+        }
+        let phase = "Saving the new header to \(picked.name)"
+        let outcome = ContainerSync.save(cache: cache, to: picked) { pct in
+            VcMobileBridge.setProgress(Int32(pct), phase: phase)
+        }
+        if !outcome.saved { wipeFile(cache) }
+        return HeaderCommit.result(nativeRc: rc, needsWriteBack: true, save: outcome)
+    }
+
+    /// Header tools act on the selected container. Mounted volumes are saved
+    /// first, while still open; if any save fails the tool stops, nothing is
+    /// closed, and the slot shows Save again (#44: never close unsaved). Then
+    /// all slots close, the app copy is made readable (copied in again when
+    /// it was wiped), and [body] gets it with its pick and container key.
+    func withHeaderTarget(_ body: @escaping (_ cache: URL, _ picked: PickedContainer?, _ key: String) -> Void) {
+        let key = selectedContainerKey
+        let ready: () -> Void = {
+            if let picked = activePicked,
+               containerURL.map({ !FileManager.default.isReadableFile(atPath: $0.path) }) ?? true {
+                copyPickedIntoCache(picked) {
+                    guard let cache = containerURL else { return }
+                    body(cache, activePicked, key)
+                }
+                return
+            }
+            guard let cache = ensureContainerURL() else {
+                status = AppStorageSpace.lastError.isEmpty
+                    ? "Could not read the container file. Pick it again from Files."
+                    : AppStorageSpace.lastError
+                return
+            }
+            body(cache, activePicked, key)
+        }
+        if mountedVolumes.isEmpty {
+            ready()
+            return
+        }
+        persistActiveMount()
+        let vols = mountedVolumes
+        beginWork("Saving mounted volumes…")
         DispatchQueue.global(qos: .userInitiated).async {
-            let outcome = ContainerSync.save(cache: cache, to: picked)
+            var failed: [(vol: MountedVolume, outcome: ContainerSync.Outcome)] = []
+            for vol in vols where shouldWriteBackMounted(vol) {
+                let outcome = writeBackMountedCache(vol, flush: true, wipeCache: false)
+                if !outcome.saved { failed.append((vol, outcome)) }
+            }
+            if failed.isEmpty {
+                for vol in vols { VcMobileBridge.close(vol.handle) }
+            }
             DispatchQueue.main.async {
                 endWork()
-                if outcome.saved {
-                    status = "\(success) Saved to \(picked.name)."
-                } else {
-                    let why = MountReport.saveFailure([picked.name], outcome: outcome) ?? ""
-                    status = "Changed in the app copy only. \(why) Open and dismount this container to retry the save."
+                if let first = failed.first {
+                    for f in failed {
+                        markUnsaved(f.vol.id, note: MountReport.saveFailure([f.vol.label], outcome: f.outcome) ?? "")
+                    }
+                    let warn = MountReport.saveFailure(failed.map { $0.vol.label }, outcome: first.outcome) ?? ""
+                    status = "\(warn) Nothing was closed and the header was not changed."
+                    return
                 }
+                clearMountedVolumeState()
+                for vol in vols {
+                    if shouldWriteBackMounted(vol), vol.url != containerURL { wipeFile(vol.url) }
+                    releasePickedIfUnused(vol.picked)
+                }
+                ready()
             }
         }
     }
 
     func backupVolumeHeader() {
-        guard let unlock = currentUnlockPaths(), let path = containerURL?.path else { return }
-        closeVolume()
-        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("volume-header.bak")
-        let rc = VcMobileBridge.backupHeaders(
-            volumePath: path,
-            backupPath: dest.path,
-            password: unlock.password,
-            pim: Int32(unlock.pim) ?? 0,
-            keyfiles: unlock.keyfiles
-        )
-        unlock.temps.forEach { try? FileManager.default.removeItem(at: $0) }
-        guard rc == 0 else {
-            status = headerErrorMessage(rc)
-            return
+        guard let unlock = currentUnlockPaths() else { return }
+        withHeaderTarget { cache, _, _ in
+            let dest = FileManager.default.temporaryDirectory.appendingPathComponent("volume-header.bak")
+            let rc = VcMobileBridge.backupHeaders(
+                volumePath: cache.path,
+                backupPath: dest.path,
+                password: unlock.password,
+                pim: Int32(unlock.pim) ?? 0,
+                keyfiles: unlock.keyfiles
+            )
+            unlock.temps.forEach { try? FileManager.default.removeItem(at: $0) }
+            guard rc == 0 else {
+                status = headerErrorMessage(rc)
+                return
+            }
+            status = "Header backup ready. Save the .bak file somewhere safe, not only on this phone."
+            SystemShare.present(items: [dest])
         }
-        status = "Header backup ready. Save the .bak file somewhere safe, not only on this phone."
-        SystemShare.present(items: [dest])
     }
 
     func restoreVolumeHeader(_ backup: URL) {
-        guard let unlock = currentUnlockPaths(), let path = containerURL?.path else { return }
-        closeVolume()
-        let rc = VcMobileBridge.restoreHeaders(
-            volumePath: path,
+        runRestoreHeader(
             backupPath: backup.path,
-            password: unlock.password,
-            pim: Int32(unlock.pim) ?? 0,
-            keyfiles: unlock.keyfiles
+            success: "Restored volume header. Open with the password that was current when the backup was made."
         )
-        unlock.temps.forEach { try? FileManager.default.removeItem(at: $0) }
-        status = rc == 0
-            ? "Restored volume header. Open with the password that was current when the backup was made."
-            : headerErrorMessage(rc)
-        if rc == 0 { saveHeaderChangeToPicked(status) }
     }
 
     func restoreEmbeddedHeader() {
-        guard let unlock = currentUnlockPaths(), let path = containerURL?.path else { return }
-        closeVolume()
-        let rc = VcMobileBridge.restoreHeaders(
-            volumePath: path,
+        runRestoreHeader(
             backupPath: "",
-            password: unlock.password,
-            pim: Int32(unlock.pim) ?? 0,
-            keyfiles: unlock.keyfiles
+            success: "Restored from embedded backup header. Open with the same password, PIM, and keyfiles."
         )
-        unlock.temps.forEach { try? FileManager.default.removeItem(at: $0) }
-        status = rc == 0
-            ? "Restored from embedded backup header. Open with the same password, PIM, and keyfiles."
-            : headerErrorMessage(rc)
-        if rc == 0 { saveHeaderChangeToPicked(status) }
+    }
+
+    private func runRestoreHeader(backupPath: String, success: String) {
+        guard let unlock = currentUnlockPaths() else { return }
+        withHeaderTarget { cache, picked, _ in
+            beginWork("Restoring volume header…")
+            DispatchQueue.global(qos: .userInitiated).async {
+                let rc = VcMobileBridge.restoreHeaders(
+                    volumePath: cache.path,
+                    backupPath: backupPath,
+                    password: unlock.password,
+                    pim: Int32(unlock.pim) ?? 0,
+                    keyfiles: unlock.keyfiles
+                )
+                unlock.temps.forEach { try? FileManager.default.removeItem(at: $0) }
+                let result = commitHeaderToPicked(rc, cache: cache, picked: picked)
+                DispatchQueue.main.async {
+                    endWork()
+                    status = headerToolStatus(rc, result, success: success, picked: picked)
+                }
+            }
+        }
     }
 
     func mkdirInVolume(_ name: String) {
@@ -2448,8 +2539,26 @@ struct ContentView: View {
             return
         }
         selectedNames = [trimmed]
-        status = "Renamed \(old) to \(trimmed)."
+        let base = "Renamed \(old) to \(trimmed)."
+        status = base
         reloadDir()
+        autoSaveThenReport(handle, base: base)
+    }
+
+    /// #55: after a change inside a volume, save it to the picked file the
+    /// same way mkdir and import do. The status keeps the unsaved warning
+    /// when that save fails (the slot also shows Save again).
+    func autoSaveThenReport(_ handle: OpaquePointer, base: String) {
+        guard let vol = mountedVolumes.first(where: { $0.handle == handle }),
+              shouldWriteBackMounted(vol) else { return }
+        beginWork("Saving \(vol.label)…", updateStatus: false)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let warning = autoSaveSaveWarning(handles: [handle])
+            DispatchQueue.main.async {
+                endWork()
+                status = warning.map { "\(base) \($0)" } ?? base
+            }
+        }
     }
 
     func deleteSelected() {
@@ -2469,8 +2578,10 @@ struct ContentView: View {
             return
         }
         selectedNames.remove(name)
-        status = "Deleted \(entry.name)."
+        let base = "Deleted \(entry.name)."
+        status = base
         reloadDir()
+        autoSaveThenReport(handle, base: base)
     }
 
     func showEntryProperties() {
@@ -2547,6 +2658,7 @@ struct ContentView: View {
         beginWork("Wiping free space…")
         DispatchQueue.global(qos: .userInitiated).async {
             let rc = VcMobileBridge.wipeFreeSpace(handle)
+            let saveWarning = rc == 0 ? autoSaveSaveWarning(handles: [handle]) : nil
             DispatchQueue.main.async {
                 endWork()
                 if rc != 0 {
@@ -2556,7 +2668,8 @@ struct ContentView: View {
                         status = "Could not wipe free space (code \(rc)). Read-only volumes refuse this."
                     }
                 } else {
-                    status = "Wiped unused FAT clusters. Deleted file contents in free space are overwritten."
+                    let base = "Wiped unused FAT clusters. Deleted file contents in free space are overwritten."
+                    status = saveWarning.map { "\(base) \($0)" } ?? base
                     reloadDir()
                 }
             }
@@ -3039,6 +3152,22 @@ struct ContentView: View {
         testing.panicWipe = { panicWipe() }
         testing.volumeOpen = { volumeHandle != nil }
         testing.busy = { busy }
+        // Bundle 1 (#44 #55 #64): pick through Files, receive a file, edit.
+        testing.pickContainer = { url in
+            ingestPickedContainer(url)
+            selectedTab = 0
+        }
+        testing.receiveFile = { url in
+            ingestPickedContainer(
+                url,
+                selectedStatus: "Received \(url.lastPathComponent). Any extension can be a volume. Open with the correct password, PIM, and keyfiles."
+            )
+            incomingFile = url
+        }
+        testing.containerCachePath = { containerURL?.path }
+        testing.mountedCount = { mountedVolumes.count }
+        testing.renameSelected = { renameSelected($0) }
+        testing.deleteSelected = { deleteSelected() }
         testing.ready = true
     }
     #endif

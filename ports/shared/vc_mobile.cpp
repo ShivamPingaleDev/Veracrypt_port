@@ -15,6 +15,7 @@
 #include "vc_mobile.h"
 #include "vc_exfat.h"
 #include "vc_utf16.h"
+#include "vc_test_faults.h"
 
 /* Before VeraCrypt headers: SharedPtr.h #defines shared_ptr. */
 #include <condition_variable>
@@ -2771,25 +2772,155 @@ static shared_ptr <Volume> OpenWritableVolume (const char *path, const char *pas
 	return volume;
 }
 
+#ifdef VC_TEST_FAULTS
+static std::atomic <int> g_headerFault (VC_FAULT_NONE);
+extern "C" void vc_testing_set_header_fault (int fault)
+{
+	g_headerFault.store (fault);
+}
+static bool HeaderFault (int which)
+{
+	int expected = which;
+	return g_headerFault.compare_exchange_strong (expected, VC_FAULT_NONE);
+}
+#else
+static inline bool HeaderFault (int) { return false; }
+#endif
+
+static void SeekHeaderSlot (const File &file, int offset)
+{
+	if (offset >= 0)
+		file.SeekAt ((uint64) offset);
+	else
+		file.SeekEnd (offset);
+}
+
+static bool WriteHeaderSlot (const File &file, int offset, const ConstBufferPtr &bytes)
+{
+	try
+	{
+		SeekHeaderSlot (file, offset);
+		file.Write (bytes);
+		file.Flush ();
+		return true;
+	}
+	catch (...)
+	{
+		return false;
+	}
+}
+
+static bool HeaderSlotMatches (const File &file, int offset, const ConstBufferPtr &bytes)
+{
+	try
+	{
+		SecureBuffer check (bytes.Size ());
+		SeekHeaderSlot (file, offset);
+		if (file.Read (check) != bytes.Size ())
+			return false;
+		return memcmp (check.Ptr (), bytes.Get (), bytes.Size ()) == 0;
+	}
+	catch (...)
+	{
+		return false;
+	}
+}
+
+/* Issues #41 and #44: a header change must never leave the volume on a
+ * new password while the caller is told it failed. Both headers are built
+ * in memory first. The backup slot is written before the primary, so the
+ * primary write is the commit point: until it lands, the old password
+ * still opens the volume normally. Each slot is read back. On any write or
+ * read-back failure the original bytes of both slots are put back and the
+ * call reports VC_ERR_IO. */
+static int CommitHeaders (const File &file, int primaryOffset, const ConstBufferPtr &primary,
+	bool hasBackup, int backupOffset, const ConstBufferPtr &backup)
+{
+	SecureBuffer oldPrimary (primary.Size ());
+	SecureBuffer oldBackup (hasBackup ? backup.Size () : 1);
+	try
+	{
+		SeekHeaderSlot (file, primaryOffset);
+		if (file.Read (oldPrimary) != oldPrimary.Size ())
+			return VC_ERR_IO;
+		if (hasBackup)
+		{
+			SeekHeaderSlot (file, backupOffset);
+			if (file.Read (oldBackup) != oldBackup.Size ())
+				return VC_ERR_IO;
+		}
+	}
+	catch (...)
+	{
+		return VC_ERR_IO;
+	}
+
+	bool ok = true;
+	bool backupTouched = false;
+	bool primaryTouched = false;
+	if (hasBackup)
+	{
+		backupTouched = true;
+		ok = !HeaderFault (VC_FAULT_WRITE_BACKUP)
+			&& WriteHeaderSlot (file, backupOffset, backup)
+			&& HeaderSlotMatches (file, backupOffset, backup);
+	}
+	if (ok)
+	{
+		primaryTouched = true;
+		ok = !HeaderFault (VC_FAULT_WRITE_PRIMARY)
+			&& WriteHeaderSlot (file, primaryOffset, primary)
+			&& HeaderSlotMatches (file, primaryOffset, primary)
+			&& !HeaderFault (VC_FAULT_READBACK);
+	}
+	if (ok)
+		return VC_OK;
+
+	/* Roll back: primary first (it decides which password opens the
+	 * volume), then the backup slot. Best effort; the caller still gets an
+	 * error either way. */
+	if (primaryTouched)
+		WriteHeaderSlot (file, primaryOffset, oldPrimary);
+	if (backupTouched)
+		WriteHeaderSlot (file, backupOffset, oldBackup);
+	return VC_ERR_IO;
+}
+
+static int EncryptHeaderCopy (shared_ptr <VolumeHeader> header, const VolumePassword &password, int pim,
+	shared_ptr <Pkcs5Kdf> kdf, SecureBuffer &out)
+{
+	SecureBuffer salt (VolumeHeader::GetSaltSize ());
+	if (fill_rand (salt.Ptr (), salt.Size ()) != 0)
+		return VC_ERR_IO;
+	SecureBuffer headerKey (VolumeHeader::GetHeaderKeyDerivationSize (kdf));
+	if (kdf->DeriveKey (headerKey, password, pim, salt) != 0)
+		return VC_ERR_PASSWORD;
+	header->EncryptNew (out, salt, headerKey, kdf);
+	return VC_OK;
+}
+
 static int ReEncryptOpened (shared_ptr <Volume> volume, const VolumePassword &password, int pim,
 	shared_ptr <Pkcs5Kdf> kdf)
 {
-	bool backup = false;
-	while (true)
+	shared_ptr <VolumeLayout> layout = volume->GetLayout ();
+	shared_ptr <VolumeHeader> header = volume->GetHeader ();
+	const bool hasBackup = layout->HasBackupHeader ();
+	SecureBuffer primary (layout->GetHeaderSize ());
+	SecureBuffer backup (layout->GetHeaderSize ());
+	int rc = EncryptHeaderCopy (header, password, pim, kdf, primary);
+	if (rc != VC_OK)
+		return rc;
+	if (hasBackup)
 	{
-		SecureBuffer salt (volume->GetSaltSize ());
-		if (fill_rand (salt.Ptr (), salt.Size ()) != 0)
+		/* Own salt per slot, like desktop VeraCrypt. */
+		if (HeaderFault (VC_FAULT_BUILD_BACKUP))
 			return VC_ERR_IO;
-		SecureBuffer headerKey (VolumeHeader::GetHeaderKeyDerivationSize (kdf));
-		if (kdf->DeriveKey (headerKey, password, pim, salt) != 0)
-			return VC_ERR_PASSWORD;
-		volume->ReEncryptHeader (backup, salt, headerKey, kdf);
-		volume->GetFile ()->Flush ();
-		if (!volume->GetLayout ()->HasBackupHeader () || backup)
-			break;
-		backup = true;
+		rc = EncryptHeaderCopy (header, password, pim, kdf, backup);
+		if (rc != VC_OK)
+			return rc;
 	}
-	return VC_OK;
+	return CommitHeaders (*volume->GetFile (), layout->GetHeaderOffset (), primary,
+		hasBackup, layout->GetBackupHeaderOffset (), backup);
 }
 
 int vc_change_header (const VcChangeHeaderOptions *options)
@@ -2984,39 +3115,28 @@ int vc_restore_headers (const char *volume_path, const char *backup_path,
 			found.reset (new VolumeLayoutV2Normal ());
 
 		shared_ptr <Pkcs5Kdf> kdf = header->GetPkcs5Kdf ();
-		SecureBuffer salt (VolumeHeader::GetSaltSize ());
-		if (fill_rand (salt.Ptr (), salt.Size ()) != 0)
-			return VC_ERR_IO;
-		SecureBuffer headerKey (VolumeHeader::GetHeaderKeyDerivationSize (kdf));
-		if (kdf->DeriveKey (headerKey, *pw, pim, salt) != 0)
-			return VC_ERR_PASSWORD;
+		/* Build both headers before touching the volume (issue #41). */
+		const bool hasBackup = found->HasBackupHeader ();
 		SecureBuffer newHeader (found->GetHeaderSize ());
-		header->EncryptNew (newHeader, salt, headerKey, kdf);
+		SecureBuffer newBackup (found->GetHeaderSize ());
+		int rc = EncryptHeaderCopy (header, *pw, pim, kdf, newHeader);
+		if (rc != VC_OK)
+			return rc;
+		if (hasBackup)
+		{
+			if (HeaderFault (VC_FAULT_BUILD_BACKUP))
+				return VC_ERR_IO;
+			rc = EncryptHeaderCopy (header, *pw, pim, kdf, newBackup);
+			if (rc != VC_OK)
+				return rc;
+		}
 
 		File volume;
 		volume.Open (volume_path, File::OpenReadWrite, File::ShareNone);
-		int primary = found->GetHeaderOffset ();
-		if (primary >= 0)
-			volume.SeekAt ((uint64) primary);
-		else
-			volume.SeekEnd (primary);
-		volume.Write (newHeader);
-		if (found->HasBackupHeader ())
-		{
-			if (fill_rand (salt.Ptr (), salt.Size ()) != 0)
-				return VC_ERR_IO;
-			if (kdf->DeriveKey (headerKey, *pw, pim, salt) != 0)
-				return VC_ERR_PASSWORD;
-			header->EncryptNew (newHeader, salt, headerKey, kdf);
-			int backupOff = found->GetBackupHeaderOffset ();
-			if (backupOff >= 0)
-				volume.SeekAt ((uint64) backupOff);
-			else
-				volume.SeekEnd (backupOff);
-			volume.Write (newHeader);
-		}
+		rc = CommitHeaders (volume, found->GetHeaderOffset (), newHeader,
+			hasBackup, found->GetBackupHeaderOffset (), newBackup);
 		volume.Close ();
-		return VC_OK;
+		return rc;
 	}
 	catch (PasswordException &)
 	{
