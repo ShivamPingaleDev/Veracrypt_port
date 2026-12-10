@@ -1182,18 +1182,20 @@ class MainActivity : AppCompatActivity() {
                                 onCopyToVolume = { transferMove = false },
                                 onMoveToVolume = { transferMove = true },
                                 onUp = {
-                                    dirPath = parentDir(dirPath)
-                                    loadDir(handle, dirPath, { entries = it }, { status = it })
+                                    navigateTo(handle, parentDir(dirPath))
                                 },
                                 onGoToPath = { target ->
-                                    dirPath = target
-                                    selectedNames = emptySet()
-                                    loadDir(handle, dirPath, { entries = it }, { status = it })
+                                    navigateTo(handle, target)
                                 },
                                 onOpen = { entry ->
                                     if (entry.isDir) {
-                                        dirPath = joinDir(dirPath, entry.name)
-                                        loadDir(handle, dirPath, { entries = it }, { status = it })
+                                        val next = joinDir(dirPath, entry.name)
+                                        if (next == null) {
+                                            selectedNames = emptySet()
+                                            status = EntryName.REFUSED
+                                        } else {
+                                            navigateTo(handle, next)
+                                        }
                                     } else {
                                         hashResult = ""
                                         selectedNames = if (entry.name in selectedNames) {
@@ -3394,9 +3396,14 @@ class MainActivity : AppCompatActivity() {
             onStatus("Tap one file, then View in app.")
             return
         }
+        val volumePath = joinDir(dirPath, entry.name)
+        if (volumePath == null) {
+            onStatus(EntryName.REFUSED)
+            return
+        }
         beginWork("Opening ${entry.name} in this app…")
         Thread {
-            val dest = InAppPreview.materialize(this, handle, joinDir(dirPath, entry.name), entry.name)
+            val dest = InAppPreview.materialize(this, handle, volumePath, entry.name)
             runOnUiThread {
                 endWork()
                 if (dest == null) {
@@ -3444,14 +3451,22 @@ class MainActivity : AppCompatActivity() {
             onStatus("Tap a file in the volume, then Share decrypted.")
             return
         }
+        if (toShare.any { !EntryName.isSafe(it.name) }) {
+            onStatus(EntryName.REFUSED)
+            return
+        }
         beginShare()
         beginWork("Preparing ${toShare.size} decrypted file(s)…")
         Thread {
             val dests = mutableListOf<File>()
             for (entry in toShare) {
+                val volumePath = joinDir(dirPath, entry.name)
                 val dest = File(ShareHelper.shareDir(this), ShareHelper.safeName(entry.name))
-                val rc = NativeBridge.exportFile(handle, joinDir(dirPath, entry.name), dest.absolutePath)
+                val rc = if (volumePath == null) EntryName.RC_REFUSED
+                else NativeBridge.exportFile(handle, volumePath, dest.absolutePath)
                 if (rc != 0 || !dest.exists()) {
+                    Hardening.wipeFile(dest)
+                    dests.forEach { Hardening.wipeFile(it) }
                     runOnUiThread {
                         endWork()
                         onStatus(extractErrorMessage(entry.name, rc))
@@ -3496,7 +3511,8 @@ class MainActivity : AppCompatActivity() {
         onEntries: (List<VaultEntry>) -> Unit,
         onStatus: (String) -> Unit,
         append: Boolean = false,
-        quiet: Boolean = false
+        quiet: Boolean = false,
+        onListed: (() -> Unit)? = null
     ) {
         if (!NativeBridge.isOpen(handle)) return
         beginWork(if (append) "Loading more…" else "Reading folder…", updateStatus = !quiet)
@@ -3511,9 +3527,14 @@ class MainActivity : AppCompatActivity() {
                         onStatus(listErrorMessage(parsed[0].size.toInt()))
                         return@runOnUiThread
                     }
+                    if (onListed != null && handleState.value != handle) {
+                        // #78: the person switched slots while this folder was read.
+                        return@runOnUiThread
+                    }
                     val truncated = parsed.any { it.name == "!truncated!" }
                     val files = parsed.filter { it.name != "!truncated!" }
                     val shown = if (append) entriesState.value + files else files
+                    onListed?.invoke()
                     onEntries(shown)
                     listTruncatedState.value = truncated
                     persistActiveMount(path, shown, truncated)
@@ -3528,13 +3549,26 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    internal fun joinDir(dir: String, name: String): String {
-        return if (dir.isEmpty()) name else "$dir/$name"
-    }
+    /** In-volume path of a listed name, or null when the name is not one safe component (#74 #35). */
+    internal fun joinDir(dir: String, name: String): String? = EntryName.join(dir, name)
 
-    internal fun parentDir(dir: String): String {
-        val slash = dir.lastIndexOf('/')
-        return if (slash <= 0) "" else dir.substring(0, slash)
+    internal fun parentDir(dir: String): String = EntryName.parent(dir)
+
+    /**
+     * #78: change folder only once the new listing is in. The folder path,
+     * the rows and the (cleared) selection change together on the UI thread,
+     * so an action never joins the new folder with a name picked in the old
+     * one, and a failed listing leaves the old folder and rows in place.
+     * A result for a slot that is no longer on screen is dropped.
+     */
+    internal fun navigateTo(handle: Long, target: String) {
+        if (!NativeBridge.isOpen(handle)) return
+        selectedNamesState.value = emptySet()
+        hashResultState.value = ""
+        loadDir(handle, target, { entriesState.value = it }, { statusState.value = it }, onListed = {
+            dirPathState.value = target
+            selectedNamesState.value = emptySet()
+        })
     }
 
     private fun openErrorMessage(code: Long): String {
@@ -3730,11 +3764,15 @@ class MainActivity : AppCompatActivity() {
             onStatus("Open the folder, then copy a file inside it.")
             return
         }
+        val volumePath = joinDir(dirPath, entry.name)
+        if (volumePath == null) {
+            onStatus(EntryName.REFUSED)
+            return
+        }
         beginWork(if (move) "Moving ${entry.name} to device…" else "Copying ${entry.name} to device…")
         Thread {
             val dest = File(cacheDir, "to-device-${System.nanoTime()}-${ShareHelper.safeName(entry.name)}")
             try {
-                val volumePath = joinDir(dirPath, entry.name)
                 val rc = NativeBridge.exportFile(handle, volumePath, dest.absolutePath)
                 if (rc != 0 || !dest.exists()) {
                     runOnUiThread {
@@ -3833,8 +3871,11 @@ class MainActivity : AppCompatActivity() {
                 var failed: String? = null
                 try {
                     val volumePath = joinDir(dirPath, entry.name)
-                    val rc = NativeBridge.exportFile(handle, volumePath, dest.absolutePath)
-                    if (rc != 0 || !dest.exists()) {
+                    val rc = if (volumePath == null) EntryName.RC_REFUSED else NativeBridge.exportFile(handle, volumePath, dest.absolutePath)
+                    if (volumePath == null) {
+                        failed = EntryName.REFUSED
+                        lastError = failed
+                    } else if (rc != 0 || !dest.exists()) {
                         failed = extractErrorMessage(entry.name, rc)
                         lastError = failed
                     } else {
@@ -3926,10 +3967,13 @@ class MainActivity : AppCompatActivity() {
                 files.forEachIndexed { index, entry ->
                     val pct = (index * 100) / files.size
                     NativeBridge.setProgress(pct, "Hashing ${index + 1} of ${files.size}: ${entry.name}")
-                    val dest = File(cacheDir, "hash-${entry.name}")
-                    val rc = NativeBridge.exportFile(handle, joinDir(dirPath, entry.name), dest.absolutePath)
+                    // #35: fixed folder, random name; the listed name never becomes a host path.
+                    val dest = File(cacheDir, "hash-${java.util.UUID.randomUUID()}")
+                    val volumePath = joinDir(dirPath, entry.name)
+                    val rc = if (volumePath == null) EntryName.RC_REFUSED
+                    else NativeBridge.exportFile(handle, volumePath, dest.absolutePath)
                     if (rc != 0 || !dest.isFile) {
-                        lines.add("${entry.name}: hash failed")
+                        lines.add(if (volumePath == null) "${entry.name}: refused (unsafe name)" else "${entry.name}: hash failed")
                         Hardening.wipeFile(dest)
                         NativeBridge.setProgress(
                             ((index + 1) * 100) / files.size,
@@ -4012,9 +4056,14 @@ class MainActivity : AppCompatActivity() {
         onEntries: (List<VaultEntry>) -> Unit,
         onStatus: (String) -> Unit
     ) {
+        val volumePath = joinDir(dirPath, entry.name)
+        if (volumePath == null) {
+            onStatus(EntryName.REFUSED)
+            return
+        }
         beginWork("Renaming ${entry.name}…")
         Thread {
-            val rc = NativeBridge.renameFile(handle, joinDir(dirPath, entry.name), newName)
+            val rc = NativeBridge.renameFile(handle, volumePath, newName)
             // #55: save the change to the picked file now, like mkdir does.
             val saveWarning = if (rc == 0) autoSaveSaveWarning(setOf(handle)) else null
             runOnUiThread {
@@ -4035,9 +4084,13 @@ class MainActivity : AppCompatActivity() {
         onEntries: (List<VaultEntry>) -> Unit,
         onStatus: (String) -> Unit
     ) {
+        val path = joinDir(dirPath, entry.name)
+        if (path == null) {
+            onStatus(EntryName.REFUSED)
+            return
+        }
         beginWork(if (entry.isDir) "Deleting folder ${entry.name}…" else "Deleting ${entry.name}…")
         Thread {
-            val path = joinDir(dirPath, entry.name)
             val rc = if (entry.isDir) NativeBridge.rmdir(handle, path) else NativeBridge.deleteFile(handle, path)
             val saveWarning = if (rc == 0) autoSaveSaveWarning(setOf(handle)) else null
             runOnUiThread {
@@ -4154,8 +4207,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun parseEntry(line: String): VaultEntry? {
-        val parts = line.split('\t')
-        if (parts.isEmpty() || parts[0].isEmpty()) return null
+        val parts = EntryName.splitListing(line) ?: return null
         val isDir = parts.getOrNull(1) == "1"
         val size = parts.getOrNull(2)?.toLongOrNull() ?: 0L
         val dosDate = parts.getOrNull(3)?.toIntOrNull() ?: 0
@@ -4229,8 +4281,11 @@ class MainActivity : AppCompatActivity() {
                 var failed: String? = null
                 try {
                     val srcPath = joinDir(srcDir, entry.name)
-                    val rcExport = NativeBridge.exportFile(srcHandle, srcPath, temp.absolutePath)
-                    if (rcExport != 0 || !temp.exists()) {
+                    val rcExport = if (srcPath == null) EntryName.RC_REFUSED else NativeBridge.exportFile(srcHandle, srcPath, temp.absolutePath)
+                    if (srcPath == null) {
+                        failed = EntryName.REFUSED
+                        lastError = failed
+                    } else if (rcExport != 0 || !temp.exists()) {
                         failed = extractErrorMessage(entry.name, rcExport)
                         lastError = failed
                     } else {

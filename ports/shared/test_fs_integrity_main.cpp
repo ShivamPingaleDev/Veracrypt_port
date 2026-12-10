@@ -535,6 +535,97 @@ static void test_case_twins (const char *fs)
 	unlink (vol.c_str ());
 }
 
+/* #82: a name that contains two dots ("a..b") is an ordinary entry. Only a
+ * path component that is exactly "." or ".." is refused. */
+static void test_double_dot_names (const char *fs)
+{
+	printf ("\n%s names that contain two dots (#82)\n", fs);
+	std::string vol = temp_path ("dots");
+	expect (create (vol, fs, 16ull << 20, 0) == VC_OK, "create volume");
+	VcVolume *v = open_vol (vol);
+	expect (v != nullptr, "open volume");
+	if (!v)
+		return;
+	std::string src = make_src ("two-dots-body\n");
+	expect (vc_mkdir (v, "/", "a..b") == VC_OK, "mkdir a..b");
+	expect (vc_import_file (v, "a..b", src.c_str (), "x..y.txt") == VC_OK, "import a..b/x..y.txt");
+	expect (vc_import_file (v, "/", src.c_str (), "..lead") == VC_OK, "import ..lead");
+	expect (vc_import_file (v, "/", src.c_str (), "trail..") == VC_OK, "import trail..");
+	auto l = list (v, "a..b");
+	expect (l.size () == 1 && has (l, "x..y.txt"), "list a..b opens the folder");
+	expect (read_file (v, "a..b/x..y.txt") == "two-dots-body\n", "read a..b/x..y.txt");
+	expect (read_file (v, "..lead") == "two-dots-body\n", "read ..lead");
+	expect (read_file (v, "trail..") == "two-dots-body\n", "read trail..");
+	std::string out = temp_path ("dots-out");
+	expect (vc_export_file (v, "a..b/x..y.txt", out.c_str ()) == VC_OK, "export a..b/x..y.txt");
+	unlink (out.c_str ());
+	/* Real "." and ".." components stay refused, and never reach a lookup. */
+	std::vector<VcDirEntry> buf (8);
+	expect (vc_list_dir (v, "a..b/..", buf.data (), 8) < 0, "list a..b/.. refused");
+	expect (vc_list_dir (v, "./a..b", buf.data (), 8) < 0, "list ./a..b refused");
+	expect (vc_list_dir (v, "a..b/.", buf.data (), 8) < 0, "list a..b/. refused");
+	expect (read_file (v, "a..b/../..lead") == "<error>", "read a..b/../..lead refused");
+	expect (vc_delete_file (v, "a..b/../trail..") != VC_OK, "delete through .. refused");
+	expect (vc_rename (v, "a..b/x..y.txt", "z..w.txt") == VC_OK, "rename to z..w.txt");
+	expect (vc_delete_file (v, "a..b/z..w.txt") == VC_OK, "delete a..b/z..w.txt");
+	expect (vc_rmdir (v, "a..b") == VC_OK, "rmdir a..b");
+	expect (vc_delete_file (v, "..lead") == VC_OK, "delete ..lead");
+	expect (vc_delete_file (v, "trail..") == VC_OK, "delete trail..");
+	l = list (v, "/");
+	expect (l.empty (), "root is empty again");
+	vc_close (v);
+	unlink (src.c_str ());
+	unlink (vol.c_str ());
+}
+
+/* #74 #35: a crafted entry whose stored name holds a slash, a backslash or
+ * is exactly "..". The listing hands the raw name to the app (which must
+ * refuse to act on it), and a ".." component never resolves. */
+static void test_hostile_names (const char *fs)
+{
+	printf ("\n%s crafted names with separators or .. (#74 #35)\n", fs);
+	std::string vol = temp_path ("hostile");
+	expect (create (vol, fs, 16ull << 20, 0) == VC_OK, "create volume");
+	VcVolume *v = open_vol (vol);
+	expect (v != nullptr, "open volume");
+	if (!v)
+		return;
+	std::string inner = make_src ("inner-victim\n");
+	std::string hostile = make_src ("hostile-entry\n");
+	expect (vc_mkdir (v, "/", "ab") == VC_OK, "mkdir ab");
+	expect (vc_import_file (v, "ab", inner.c_str (), "cd.txt") == VC_OK, "import ab/cd.txt");
+	expect (vc_import_file (v, "/", hostile.c_str (), "abQcd.txt") == VC_OK, "import abQcd.txt");
+	expect (vc_import_file (v, "/", hostile.c_str (), "eeRff.txt") == VC_OK, "import eeRff.txt");
+	expect (vc_import_file (v, "/", hostile.c_str (), "zz") == VC_OK, "import zz");
+	vc_close (v);
+	v = open_vol (vol);
+	bool patched = v != nullptr && patch_utf16 (v, "abQcd", "ab/cd") && patch_utf16 (v, "eeRff", "ee\\ff")
+		&& patch_utf16 (v, "zz", "..");
+	expect (patched, "store ab/cd.txt, ee\\ff.txt and .. on disk");
+	if (!v)
+		return;
+	vc_close (v);
+	v = open_vol (vol);
+	expect (v != nullptr, "reopen");
+	if (!v)
+		return;
+	auto l = list (v, "/");
+	expect (has (l, "ab/cd.txt"), "listing shows the raw name ab/cd.txt");
+	expect (has (l, "ee\\ff.txt"), "listing shows the raw name ee\\ff.txt");
+	expect (has (l, ".."), "listing shows the raw name ..");
+	std::vector<VcDirEntry> buf (8);
+	expect (vc_list_dir (v, "..", buf.data (), 8) < 0, "list .. refused");
+	expect (read_file (v, "..") == "<error>", "read .. refused");
+	expect (vc_delete_file (v, "..") != VC_OK, "delete .. refused");
+	expect (read_file (v, "ab/cd.txt") == "inner-victim\n", "a joined path walks into ab (why apps must refuse the name)");
+	l = list (v, "ab");
+	expect (has (l, "cd.txt"), "ab/cd.txt untouched");
+	vc_close (v);
+	unlink (inner.c_str ());
+	unlink (hostile.c_str ());
+	unlink (vol.c_str ());
+}
+
 int main ()
 {
 	printf ("VC Port filesystem and header integrity\n");
@@ -549,6 +640,10 @@ int main ()
 	test_exfat_folder_growth ();
 	test_case_twins ("FAT");
 	test_case_twins ("exFAT");
+	test_double_dot_names ("FAT");
+	test_double_dot_names ("exFAT");
+	test_hostile_names ("FAT");
+	test_hostile_names ("exFAT");
 	printf ("\n%d passed, %d failed\n", gPass, gFail);
 	return gFail ? 1 : 0;
 }
