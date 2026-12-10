@@ -87,7 +87,9 @@ class VolumeDocumentsProvider : DocumentsProvider() {
         val listed = NativeBridge.listDir(handle, path.ifEmpty { "/" })
         for (line in listed) {
             val e = parseLine(line) ?: continue
-            if (e.first == "." || e.first == "..") continue
+            // #74 #35: a crafted name holding "/", "\\" or ".." is not offered to
+            // other apps; its document id would name a different entry.
+            if (!EntryName.isSafe(e.first)) continue
             addDoc(cursor, cols, docId(rootId, join(path, e.first)), e.first, e.second, e.third)
         }
         return cursor
@@ -168,7 +170,7 @@ class VolumeDocumentsProvider : DocumentsProvider() {
         val colon = documentId.indexOf(':')
         if (colon <= 0) return null
         val path = documentId.substring(colon + 1)
-        if (path.isNotEmpty() && path.split('/').any { it.isEmpty() || it == "." || it == ".." }) return null
+        if (path.isNotEmpty() && path.split('/').any { !EntryName.isSafe(it) }) return null
         return documentId.substring(0, colon) to path
     }
 
@@ -182,8 +184,7 @@ class VolumeDocumentsProvider : DocumentsProvider() {
     }
 
     private fun parseLine(line: String): Triple<String, Boolean, Long>? {
-        val parts = line.split('\t')
-        if (parts.isEmpty() || parts[0].isEmpty()) return null
+        val parts = EntryName.splitListing(line) ?: return null
         if (parts[0] == "!error!" || parts[0] == "!truncated!") return null
         return Triple(parts[0], parts.getOrNull(1) == "1", parts.getOrNull(2)?.toLongOrNull() ?: 0L)
     }

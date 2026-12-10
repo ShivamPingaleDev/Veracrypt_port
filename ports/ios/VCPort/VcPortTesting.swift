@@ -114,6 +114,9 @@ final class VcPortTesting {
     var exportNamed: (String, URL) -> Bool = { _, _ in false }
     var openDir: (String) -> Void = { _ in }
     var goParent: () -> Void = {}
+    var goToPath: (String) -> Void = { _ in }
+    var dirPath: () -> String = { "" }
+    var selectedNames: () -> Set<String> = { [] }
     var transferNamed: (Set<String>, String, Bool) -> Bool = { _, _, _ in false }
     var lastTransferReport: () -> String = { "" }
     var filesAppSeesVolume: () -> Bool = { false }

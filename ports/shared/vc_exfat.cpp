@@ -694,11 +694,38 @@ int name_bad (const char *name)
 	return 0;
 }
 
+/* A path is refused when one of its components is exactly "." or "..",
+ * or holds a backslash (exFAT forbids it in names, and FAT splits on it).
+ * A name that merely contains two dots, like "a..b", is an ordinary entry
+ * (#82). Empty components ("a//b") are refused too. */
+int path_bad (const char *path)
+{
+	if (!path)
+		return 0;
+	const char *p = path[0] == '/' ? path + 1 : path;
+	if (!*p)
+		return 0;
+	for (;;)
+	{
+		const char *end = strchr (p, '/');
+		size_t n = end ? (size_t) (end - p) : strlen (p);
+		if (n == 0)
+			return 1;
+		if ((n == 1 && p[0] == '.') || (n == 2 && p[0] == '.' && p[1] == '.'))
+			return 1;
+		if (memchr (p, '\\', n))
+			return 1;
+		if (!end)
+			return 0;
+		p = end + 1;
+	}
+}
+
 int find_path (VcVolume *v, const Exfat *g, const char *path, Found *out)
 {
 	if (is_root (path))
 		return VC_ERR_ARGUMENT;
-	if (strstr (path, ".."))
+	if (path_bad (path))
 		return VC_ERR_ARGUMENT;
 	vc_bytes dir;
 	int rc = load_root_dir (v, g, dir);
@@ -1209,7 +1236,7 @@ int vc_exfat_list_dir_from (VcVolume *volume, const char *path, VcDirEntry *entr
 {
 	if (!volume || !entries || max_entries <= 0 || skip < 0)
 		return VC_ERR_ARGUMENT;
-	if (path && strstr (path, ".."))
+	if (path_bad (path))
 		return VC_ERR_ARGUMENT;
 	Exfat g;
 	int rc = load_geom (volume, &g);

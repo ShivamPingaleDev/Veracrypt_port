@@ -217,3 +217,47 @@ class HeaderAndSaveTruthTests(unittest.TestCase):
         fn = kt[kt.index("internal fun saveToolFile("):]
         fn = fn[:fn.index("\n    }\n")]
         self.assertIn("copyFileToUri(file, uri)", fn)
+
+
+class WrongEntryContracts(unittest.TestCase):
+    """#78 #74 #35 #82: actions reach the entry shown. Behaviour is tested in
+    vc_fs_integrity_test (crafted names, two-dot names), EntryNameTest /
+    WrongEntryTests (pure rules) and the WrongEntry walks on both phones."""
+
+    def test_exfat_refuses_only_dot_components(self) -> None:
+        src = read("ports/shared/vc_exfat.cpp")
+        self.assertNotIn('strstr (path, "..")', src)
+        self.assertIn("int path_bad (const char *path)", src)
+
+    def test_listed_names_only_join_through_entry_name(self) -> None:
+        kt = read(KT + "MainActivity.kt")
+        self.assertIn("internal fun joinDir(dir: String, name: String): String? = EntryName.join(dir, name)", kt)
+        self.assertNotIn('"hash-${entry.name}"', kt)
+        ios = read("ports/ios/VCPort/ContentView.swift")
+        self.assertIn("func joinDir(_ dir: String, _ name: String) -> String? {", ios)
+        self.assertNotIn('"hash-\\(entry.name)"', ios)
+        # No listed name becomes a host path in the temp folder (#35).
+        self.assertIsNone(re.search(r"temporaryDirectory\s*\.appendingPathComponent\(entry\.name", ios))
+        provider = read(KT + "VolumeDocumentsProvider.kt")
+        self.assertIn("if (!EntryName.isSafe(e.first)) continue", provider)
+
+    def test_both_entry_name_rules_agree(self) -> None:
+        kt = read(KT + "EntryName.kt")
+        swift = read("ports/ios/VCPort/EntryName.swift")
+        for text in (kt, swift):
+            self.assertIn('name == "." || name == ".."', text)
+        self.assertIn("it == '/' || it == '\\\\' || it < ' ' || it == '\\u007f'", kt)
+        self.assertIn('$0 == "/" || $0 == "\\\\" || $0.value < 0x20 || $0.value == 0x7F', swift)
+
+    def test_folder_changes_go_through_navigate(self) -> None:
+        kt = read(KT + "MainActivity.kt")
+        self.assertNotIn("dirPath = parentDir(dirPath)", kt)
+        self.assertNotIn("dirPath = joinDir(", kt)
+        nav = kt.split("internal fun navigateTo(", 1)[1].split("\n    }\n", 1)[0]
+        self.assertIn("onListed = {", nav)
+        mounted = read("ports/ios/VCPort/ContentView+Mounted.swift")
+        self.assertNotIn("dirPath = parentDir(dirPath)", mounted)
+        self.assertNotIn("dirPath = joinDir(", mounted)
+        ios = read("ports/ios/VCPort/ContentView.swift")
+        nav = ios.split("func navigate(to target: String) {", 1)[1].split("\n    }\n", 1)[0]
+        self.assertLess(nav.index(".failure"), nav.index("dirPath = target"))
