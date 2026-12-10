@@ -78,7 +78,29 @@ def header_key(kdf, password, salt, pim):
     if h == "argon2":
         t, m = argon2_params(pim)
         return argon2id(password, salt, t, m, 1, ARGON2_DKLEN)
-    return hashlib.pbkdf2_hmac(h, password, salt, pbkdf2_iterations(pim), PBKDF2_DKLEN)
+    return pbkdf2(h, password, salt, pbkdf2_iterations(pim), PBKDF2_DKLEN)
+
+
+def pbkdf2(h, password, salt, iterations, dklen):
+    """hashlib's PBKDF2 when its OpenSSL/LibreSSL has the hash, else RFC 8018
+    written out over hmac (macOS system Python 3.9 on LibreSSL has no
+    blake2s in pbkdf2_hmac)."""
+    try:
+        return hashlib.pbkdf2_hmac(h, password, salt, iterations, dklen)
+    except ValueError:
+        pass
+    digest = getattr(hashlib, h)
+    out = b""
+    block = 1
+    while len(out) < dklen:
+        u = hmac.new(password, salt + block.to_bytes(4, "big"), digest).digest()
+        acc = int.from_bytes(u, "big")
+        for _ in range(iterations - 1):
+            u = hmac.new(password, u, digest).digest()
+            acc ^= int.from_bytes(u, "big")
+        out += acc.to_bytes(len(u), "big")
+        block += 1
+    return out[:dklen]
 
 
 # ------------------------------------------------------------ keyfile pool
@@ -296,6 +318,10 @@ def wrap(path, password, name, body, m_kib=32768, t=3, lanes=1):
 
 # --------------------------------------------------------------- self test
 
+def _no_pbkdf2(*_args):
+    raise ValueError("unsupported hash type")
+
+
 def selftest():
     # IEEE 1619 XTS-AES-256 vector 10 (first unit), RFC 6070-style PBKDF2
     # and RFC 9106 Argon2id, so the oracle itself is checked before it is
@@ -309,6 +335,18 @@ def selftest():
     assert xts(key, 0xFF, ct, False) == pt
     dk = hashlib.pbkdf2_hmac("sha256", b"password", b"salt", 1, 32)
     assert dk.hex() == "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+    # The pure-Python fallback must agree with hashlib wherever both work.
+    for h in ("sha256", "sha512", "blake2s"):
+        try:
+            ref = hashlib.pbkdf2_hmac(h, b"pw\xff", b"salt" * 16, 7, 192)
+        except ValueError:
+            continue
+        hashlib_pbkdf2 = hashlib.pbkdf2_hmac
+        try:
+            hashlib.pbkdf2_hmac = _no_pbkdf2
+            assert pbkdf2(h, b"pw\xff", b"salt" * 16, 7, 192) == ref, h
+        finally:
+            hashlib.pbkdf2_hmac = hashlib_pbkdf2
     if Argon2id is not None:
         out = Argon2id(salt=b"\x02" * 16, length=32, iterations=3, lanes=4, memory_cost=32,
                        ad=b"\x04" * 12, secret=b"\x03" * 8).derive(b"\x01" * 32)
