@@ -3585,18 +3585,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun listErrorMessage(code: Int): String {
+    internal fun listErrorMessage(code: Int): String {
         return when (code) {
             -6 -> coded(code, "Opened the volume, but the filesystem is NTFS or otherwise unsupported. FAT and exFAT work here.")
             -4 -> coded(code, "Could not list that folder path.")
             -5 -> coded(code, "Not enough memory to list the folder.")
             -1 -> coded(code, "Could not read the folder from the volume.")
             -3 -> coded(code, "Could not list files. The folder is not a readable FAT or exFAT directory.")
+            -12 -> coded(code, "Could not list this folder. It is damaged or larger than FAT/exFAT allows, so it was not read in part. Nothing was changed. Check the volume on a computer.")
             else -> "Could not list files (code $code)."
         }
     }
 
-    private fun extractErrorMessage(name: String, rc: Int): String {
+    internal fun extractErrorMessage(name: String, rc: Int): String {
         return when (rc) {
             -6 -> coded(rc, "Could not extract $name. NTFS/ext are unsupported; FAT and exFAT work.")
             -4 -> coded(rc, "Could not extract $name. Bad path.")
@@ -3605,11 +3606,12 @@ class MainActivity : AppCompatActivity() {
             -2 -> coded(rc, "Could not extract $name. Wrong password or header.")
             -3 -> coded(rc, "Could not extract $name. The file is not in this folder.")
             -11 -> coded(rc, "Stopped extracting $name because the volume closed.")
+            -12 -> coded(rc, "Could not extract $name. Its folder or cluster chain on the volume is damaged. Nothing was changed.")
             else -> "Could not extract $name (code $rc)."
         }
     }
 
-    private fun importErrorMessage(name: String, rc: Int, handle: Long = 0L): String {
+    internal fun importErrorMessage(name: String, rc: Int, handle: Long = 0L): String {
         if (NativeBridge.isOpen(handle) && NativeBridge.protectionTriggered(handle)) {
             return coded(-10, "Hidden volume protection triggered. The outer volume is now write-protected until you dismount.")
         }
@@ -3621,6 +3623,7 @@ class MainActivity : AppCompatActivity() {
             -1 -> coded(rc, "Could not copy $name into the volume.")
             -2 -> coded(rc, "Could not copy $name. Wrong password or header.")
             -11 -> coded(rc, "Stopped copying $name because the volume closed. Nothing partial was left in it.")
+            -12 -> coded(rc, "Could not change $name. The folder on the volume is damaged or too large to read whole, so nothing was changed. Check the volume on a computer.")
             else -> "Could not copy $name (code $rc)."
         }
     }

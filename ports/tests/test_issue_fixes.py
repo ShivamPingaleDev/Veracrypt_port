@@ -136,6 +136,51 @@ class PlaintextLeftoverTests(unittest.TestCase):
         self.assertIn("if (result == null) KeyfileIo.wipe(outFile)", copy)
 
 
+class FsWriteOrderContracts(unittest.TestCase):
+    """#22 #50 #51 #70 #84: FAT/exFAT silent corruption. Behaviour is tested
+    in vc_fs_faults_test (every write, crash point, flush and read of each
+    operation, an independent checker and fsck) and FsWriteOrderTest(s) on
+    both phones. These checks keep the pieces from drifting apart."""
+
+    def test_damaged_code_is_shared_and_shown_on_both_phones(self) -> None:
+        h = read("ports/shared/vc_mobile.h")
+        self.assertIn("VC_ERR_DAMAGED = -12", h)
+        kt = read(KT + "MainActivity.kt")
+        ios = read("ports/ios/VCPort/ContentView.swift")
+        self.assertEqual(kt.count("-12 -> coded("), 3)
+        self.assertEqual(ios.count("case -12: return coded("), 3)
+
+    def test_directories_are_read_whole_or_refused(self) -> None:
+        src = read("ports/shared/vc_mobile.cpp")
+        # No prefix reads: the old 8 MiB stop and 32768-entry parse cap.
+        self.assertNotIn("8 * 1024 * 1024", src)
+        self.assertNotIn("cap > 32768", src)
+        self.assertIn("VC_FAT_READ_FAILED", src)
+        ex = read("ports/shared/vc_exfat.cpp")
+        self.assertNotIn("hops++ < 4096", ex)
+        self.assertNotIn("save_root_prefix", ex)
+
+    def test_directory_writes_go_through_the_ordered_store(self) -> None:
+        src = read("ports/shared/vc_mobile.cpp")
+        ex = read("ports/shared/vc_exfat.cpp")
+        self.assertNotIn("fat_store_dir", src)
+        self.assertIn("fat_dir_commit (", src)
+        self.assertIn("ex_commit (", ex)
+        self.assertNotIn("write_chain (", ex)
+        for text in (src, ex):
+            self.assertIn('#include "vc_dir_store.h"', text)
+
+    def test_fault_test_runs_everywhere(self) -> None:
+        cm = read("ports/shared/CMakeLists.txt")
+        self.assertIn("add_executable(vc_fs_faults_test test_fs_faults_main.cpp)", cm)
+        san = read("ports/shared/run_native_sanitized.sh")
+        self.assertIn("vc_fs_faults_test", san)
+        suite = read("ports/android/app/src/androidTest/java/dev/shivampingale/vcport/UiWalkSuite.kt")
+        self.assertIn("FsWriteOrderTest::class", suite)
+        walk = read("ports/scripts/run-ui-walk.sh")
+        self.assertIn("VCPortTests/FsWriteOrderTests", walk)
+
+
 if __name__ == "__main__":
     unittest.main()
 

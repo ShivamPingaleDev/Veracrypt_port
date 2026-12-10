@@ -2195,6 +2195,7 @@ struct ContentView: View {
         case -5: return coded(code, "Not enough memory to list the folder.")
         case -1: return coded(code, "Could not read the folder from the volume.")
         case -3: return coded(code, "Could not list files. The folder is not a readable FAT or exFAT directory.")
+        case -12: return coded(code, "Could not list this folder. It is damaged or larger than FAT/exFAT allows, so it was not read in part. Nothing was changed. Check the volume on a computer.")
         default: return "Could not list files (code \(code))."
         }
     }
@@ -2208,6 +2209,7 @@ struct ContentView: View {
         case -2: return coded(rc, "Could not extract \(name). Wrong password or header.")
         case -3: return coded(rc, "Could not extract \(name). The file is not in this folder.")
         case -11: return coded(rc, "Stopped extracting \(name) because the volume closed.")
+        case -12: return coded(rc, "Could not extract \(name). Its folder or cluster chain on the volume is damaged. Nothing was changed.")
         default: return "Could not extract \(name) (code \(rc))."
         }
     }
@@ -2224,6 +2226,7 @@ struct ContentView: View {
         case -1: return coded(rc, "Could not copy \(name) into the volume.")
         case -2: return coded(rc, "Could not copy \(name). Wrong password or header.")
         case -11: return coded(rc, "Stopped copying \(name) because the volume closed. Nothing partial was left in it.")
+        case -12: return coded(rc, "Could not change \(name). The folder on the volume is damaged or too large to read whole, so nothing was changed. Check the volume on a computer.")
         default: return "Could not copy \(name) (code \(rc))."
         }
     }
@@ -3000,6 +3003,9 @@ struct ContentView: View {
         testing.hiddenCreatePassword = { createHiddenPassword }
         testing.basketEmpty = { basketURLs.isEmpty }
         testing.entryNames = { entries.map(\.name) }
+        testing.listErrorText = { listErrorMessage($0) }
+        testing.importErrorText = { importErrorMessage($0, $1) }
+        testing.extractErrorText = { extractErrorMessage($0, $1) }
         testing.volumeInfo = {
             guard let handle = volumeHandle else { return nil }
             return VcMobileBridge.volumeInfo(handle)
