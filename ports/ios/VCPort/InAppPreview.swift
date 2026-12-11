@@ -1,4 +1,5 @@
 import AVKit
+import ImageIO
 import PDFKit
 import SwiftUI
 import UIKit
@@ -53,16 +54,27 @@ enum InAppPreview {
         try? FileManager.default.removeItem(at: dir)
     }
 
+    /// Native VC_ERR_TOO_LARGE: over maxBytes, nothing was written.
+    static let rcTooLarge: Int32 = -13
+
     static func materialize(handle: OpaquePointer, volumePath: String, name: String) -> URL? {
+        materializeResult(handle: handle, volumePath: volumePath, name: name).url
+    }
+
+    /// Export one file for preview. The size cap is checked by the native layer
+    /// before the temp exists (#29), so a file over the cap never reaches the
+    /// disk as plaintext. Any failure wipes (overwrite, then delete) whatever
+    /// part was written; it used to be a plain remove.
+    static func materializeResult(handle: OpaquePointer, volumePath: String, name: String) -> (url: URL?, rc: Int32) {
         wipe()
         let dest = directory().appendingPathComponent(safeName(name))
-        let rc = VcMobileBridge.exportFile(handle, name: volumePath, dest: dest.path)
+        let rc = VcMobileBridge.exportFileMax(handle, name: volumePath, dest: dest.path, maxBytes: maxBytes)
         let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? NSNumber)?.uint64Value ?? 0
         if rc != 0 || size == 0 || size > maxBytes {
-            try? FileManager.default.removeItem(at: dest)
-            return nil
+            wipeFile(dest)
+            return (nil, rc != 0 ? rc : -1)
         }
-        return dest
+        return (dest, 0)
     }
 
     static func readText(_ url: URL) -> String {
@@ -88,11 +100,59 @@ enum InAppPreview {
     private static func wipeFile(_ url: URL) {
         PlainWipe.wipe(url)
     }
+
+    /// Bounds first, then a thumbnail no larger than the budget (#30).
+    /// A plain UIImage from the file decoded at whatever size the file declared.
+    static func decodeImage(_ url: URL) -> UIImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              let edge = PreviewBudget.maxEdge(width: w, height: h) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: edge
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
+
+/// Decode budget for in-app preview (#30). Kotlin twin: PreviewBudget.kt.
+/// Image and PDF sizes come from the file, which the volume's author controls.
+enum PreviewBudget {
+    /// Larger than any real photo: refused before decoding.
+    static let maxDeclaredPixels: Int64 = 256 * 1024 * 1024
+    /// Most pixels one preview bitmap may take (16 MP, 64 MB RGBA).
+    static let maxDecodedPixels: Int64 = 16 * 1024 * 1024
+    /// PDF user space max is 14400 units (200 in) per side.
+    static let maxPagePoints: CGFloat = 14_400
+    static let maxPages = 8
+
+    /// Longest edge to decode at, or nil to refuse the image.
+    static func maxEdge(width: Int, height: Int) -> Int? {
+        guard width > 0, height > 0 else { return nil }
+        let pixels = Int64(width) * Int64(height)
+        if pixels > maxDeclaredPixels { return nil }
+        let longSide = max(width, height)
+        if pixels <= maxDecodedPixels { return longSide }
+        let scale = (Double(maxDecodedPixels) / Double(pixels)).squareRoot()
+        return max(1, Int(Double(longSide) * scale))
+    }
+
+    static func pageOK(_ bounds: CGRect) -> Bool {
+        bounds.width > 0 && bounds.height > 0 && bounds.width <= maxPagePoints && bounds.height <= maxPagePoints
+    }
 }
 
 struct InAppPreviewSheet: View {
     let item: InAppPreviewItem
     let onClose: () -> Void
+    /// Pasteboard state when the preview opened (#65): anything copied while
+    /// it is in front is cleared when it goes away.
+    @State private var pasteCount = UIPasteboard.general.changeCount
 
     var body: some View {
         NavigationStack {
@@ -116,27 +176,34 @@ struct InAppPreviewSheet: View {
             }
         }
         .portTag("in_app_preview")
+        .onDisappear { SensitivePaste.clearIfChanged(since: pasteCount) }
     }
 
     @ViewBuilder
     private var content: some View {
         switch InAppPreview.kind(of: item.name) {
         case .image:
-            if let ui = UIImage(contentsOfFile: item.url.path) {
+            if let ui = InAppPreview.decodeImage(item.url) {
                 Image(uiImage: ui)
                     .resizable()
                     .scaledToFit()
             } else {
-                Text("Could not decode this image in-app.")
+                Text("Could not show this image in-app (damaged, or larger than the preview allows).")
             }
         case .text:
+            // #65: no text selection, so nothing in the preview can be copied
+            // to the general pasteboard.
             Text(InAppPreview.readText(item.url))
                 .font(.system(.footnote, design: .monospaced))
-                .textSelection(.enabled)
+                .textSelection(.disabled)
                 .portTag("in_app_preview_text")
         case .pdf:
-            PdfPreviewView(url: item.url)
-                .frame(minHeight: 360)
+            if let doc = SafePdf.document(item.url) {
+                PdfPreviewView(document: doc)
+                    .frame(minHeight: 360)
+            } else {
+                Text("Could not show this PDF in-app (damaged, or a page larger than the preview allows).")
+            }
         case .audio, .video:
             VideoPlayer(player: AVPlayer(url: item.url))
                 .frame(minHeight: 180)
@@ -149,13 +216,68 @@ struct InAppPreviewSheet: View {
     }
 }
 
+/// PDF preview that stays inside VC Port (#31) and cannot copy (#65).
+enum SafePdf {
+    /// The document with every action that leaves the app removed: URL and
+    /// launch actions, links to other files, and widget/link annotations that
+    /// carry them. Pages larger than the budget refuse the whole file (#30).
+    static func document(_ url: URL) -> PDFDocument? {
+        guard let doc = PDFDocument(url: url), doc.pageCount > 0 else { return nil }
+        while doc.pageCount > PreviewBudget.maxPages {
+            doc.removePage(at: doc.pageCount - 1)
+        }
+        for i in 0..<doc.pageCount {
+            guard let page = doc.page(at: i) else { return nil }
+            if !PreviewBudget.pageOK(page.bounds(for: .mediaBox)) { return nil }
+            for annotation in page.annotations where leavesApp(annotation) {
+                page.removeAnnotation(annotation)
+            }
+        }
+        return doc
+    }
+
+    static func leavesApp(_ annotation: PDFAnnotation) -> Bool {
+        if annotation.url != nil { return true }
+        if let action = annotation.action, !(action is PDFActionGoTo) { return true }
+        return false
+    }
+}
+
+/// PDFView without copy, share, lookup, or text selection (#65).
+final class NoCopyPDFView: PDFView {
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        false
+    }
+
+    override func addGestureRecognizer(_ gestureRecognizer: UIGestureRecognizer) {
+        // Long press starts text selection and the edit menu.
+        if gestureRecognizer is UILongPressGestureRecognizer {
+            gestureRecognizer.isEnabled = false
+        }
+        super.addGestureRecognizer(gestureRecognizer)
+    }
+}
+
 private struct PdfPreviewView: UIViewRepresentable {
-    let url: URL
+    let document: PDFDocument
+
+    final class Coordinator: NSObject, PDFViewDelegate {
+        /// #31: a link tap never opens Safari or another app. In-document
+        /// GoTo links still move between pages inside the preview.
+        func pdfViewWillClick(onLink sender: PDFView, with url: URL) {}
+        func pdfViewOpenPDF(_ sender: PDFView, forRemoteGoToAction action: PDFActionRemoteGoTo) {}
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
+        let view = NoCopyPDFView()
         view.autoScales = true
-        view.document = PDFDocument(url: url)
+        view.delegate = context.coordinator
+        view.document = document
+        if #available(iOS 16.0, *) {
+            view.isFindInteractionEnabled = false
+        }
         return view
     }
 

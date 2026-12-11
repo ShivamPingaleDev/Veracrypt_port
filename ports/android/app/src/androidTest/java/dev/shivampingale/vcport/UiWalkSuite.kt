@@ -21,5 +21,6 @@ import org.junit.runners.Suite
     HeaderSaveTruthTest::class,
     WrongEntryTest::class,
     FsWriteOrderTest::class,
+    PlaintextLeakTest::class,
 )
 class UiWalkSuite

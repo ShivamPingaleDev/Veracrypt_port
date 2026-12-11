@@ -38,7 +38,11 @@ object Hardening {
         activity.window.decorView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
     }
 
-    /** Largest file that gets a zero overwrite. Bigger files are only unlinked. */
+    /**
+     * Largest file overwritten in the caller's thread. A bigger file is
+     * unlinked first and overwritten through its open descriptor on the
+     * shred thread (#29: it used to be only unlinked, leaving plaintext).
+     */
     private const val OVERWRITE_CAP = 64L * 1024L * 1024L
     /** Panic keeps at most this many unlinked files open for a background overwrite. */
     private const val MAX_PENDING_SHREDS = 512
@@ -58,6 +62,18 @@ object Hardening {
      * the overwrite fails, never throws (#62).
      */
     fun wipeFile(file: File) {
+        try {
+            if (file.isDirectory) {
+                file.listFiles()?.forEach { wipeFile(it) }
+                file.delete()
+                return
+            }
+            if (file.isFile && file.length() > OVERWRITE_CAP) {
+                shredFast(file, overwrite = true)
+                if (!file.exists()) return
+            }
+        } catch (_: Throwable) {
+        }
         PlainWipe.wipe(file, OVERWRITE_CAP)
     }
 
@@ -76,7 +92,7 @@ object Hardening {
             return
         }
         val len = file.length().coerceAtLeast(0L)
-        val raf = if (overwrite && len in 1L..OVERWRITE_CAP && budget[0] > 0) {
+        val raf = if (overwrite && len >= 1L && budget[0] > 0) {
             try {
                 RandomAccessFile(file, "rw")
             } catch (_: Exception) {

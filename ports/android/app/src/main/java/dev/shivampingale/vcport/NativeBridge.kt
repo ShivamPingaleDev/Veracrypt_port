@@ -39,6 +39,8 @@ object NativeBridge {
     external fun listDir(handle: Long, path: String, offset: Int): Array<String>
     fun listDir(handle: Long, path: String): Array<String> = listDir(handle, path, 0)
     external fun exportFile(handle: Long, name: String, destPath: String): Int
+    /** As [exportFile], but returns -13 (too large) before creating [destPath] when the file is over [maxBytes] (#29). */
+    external fun exportFileMax(handle: Long, name: String, destPath: String, maxBytes: Long): Int
     external fun importFile(handle: Long, destDir: String, srcPath: String, destName: String): Int
     external fun deleteFile(handle: Long, path: String): Int
     external fun mkdir(handle: Long, parentDir: String, name: String): Int

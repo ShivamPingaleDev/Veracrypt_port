@@ -3,6 +3,11 @@ import SwiftUI
 /// App entry. No network client. ContentView owns the session.
 @main
 struct VCPortApp: App {
+    init() {
+        // #20: cover the window as soon as the scene goes inactive.
+        PrivacyShield.shared.install()
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()

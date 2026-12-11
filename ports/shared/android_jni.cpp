@@ -413,6 +413,21 @@ Java_dev_shivampingale_vcport_NativeBridge_exportFile(
 	return vc_export_file(reinterpret_cast<VcVolume *>(handle), cName.c_str(), cDest.c_str());
 }
 
+/* Preview export: refused before the file is created when it is over
+ * maxBytes (#29). */
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_exportFileMax(
+	JNIEnv *env, jobject, jlong handle, jstring name, jstring dest, jlong maxBytes)
+{
+	if (!jni_live_handle(handle) || !name || !dest || maxBytes < 0)
+		return VC_ERR_ARGUMENT;
+	std::string cName, cDest;
+	if (jni_copy_utf(env, name, cName) != VC_OK || jni_copy_utf(env, dest, cDest) != VC_OK)
+		return VC_ERR_ARGUMENT;
+	return vc_export_file_max(reinterpret_cast<VcVolume *>(handle), cName.c_str(), cDest.c_str(),
+		(uint64_t) maxBytes);
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_dev_shivampingale_vcport_NativeBridge_importFile(
 	JNIEnv *env, jobject, jlong handle, jstring destDir, jstring src, jstring destName)

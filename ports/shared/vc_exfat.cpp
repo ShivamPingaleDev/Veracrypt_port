@@ -1430,7 +1430,7 @@ int vc_exfat_list_dir_from (VcVolume *volume, const char *path, VcDirEntry *entr
 	return parse_dir (dir.data (), dir.size (), entries, max_entries, skip);
 }
 
-int vc_exfat_export (VcVolume *volume, const char *path, const char *dest_path)
+int vc_exfat_export (VcVolume *volume, const char *path, const char *dest_path, uint64_t max_bytes)
 {
 	if (!volume || !path || !dest_path)
 		return VC_ERR_ARGUMENT;
@@ -1442,6 +1442,10 @@ int vc_exfat_export (VcVolume *volume, const char *path, const char *dest_path)
 	rc = find_path (volume, &g, path, &hit);
 	if (rc != VC_OK)
 		return rc;
+	if (hit.entry.is_dir)
+		return VC_ERR_UNSUPPORTED;
+	if (max_bytes && hit.entry.size > max_bytes)
+		return VC_ERR_TOO_LARGE;
 	FILE *out = fopen (dest_path, "wb");
 	if (!out)
 		return VC_ERR_IO;

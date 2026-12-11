@@ -2014,6 +2014,8 @@ class MainActivity : AppCompatActivity() {
         finishStatus: String =
             "Dismounted. Session cleared."
     ) {
+        // #60: a copied generated password does not outlive the session.
+        SensitiveClipboard.forgetOwn(this)
         val volumes = mountedVolumesState.value
         val saving = volumes.isNotEmpty()
         if (saving && !busyState.value) beginWork("Saving and dismounting…")
@@ -2479,7 +2481,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun createErrorMessage(rc: Int): String {
         return when (rc) {
-            -4 -> coded(rc, "Missing path, password, or size, or a PIM outside 0 to 2147468.")
+            -4 -> coded(rc, "Missing path, password, or size.")
             -6 -> coded(rc, "That cipher or KDF is not available in this build.")
             -5 -> coded(rc, "Not enough memory to create the volume.")
             -2 -> coded(rc, "Password or PIM was rejected.")
@@ -2492,7 +2494,7 @@ class MainActivity : AppCompatActivity() {
 
     internal fun headerErrorMessage(rc: Int): String {
         return when (rc) {
-            -4 -> coded(rc, "Need a container path and at least a password or keyfile, and a PIM from 0 to 2147468.")
+            -4 -> coded(rc, "Need a container path and at least a password or keyfile.")
             -2 -> coded(rc, "Wrong password, PIM, or keyfile mix.")
             -1 -> coded(rc, "Could not read or write the container. Close it first if it is open.")
             -3 -> coded(rc, "Not a VeraCrypt-compatible volume, or the header is damaged.")
@@ -3403,11 +3405,14 @@ class MainActivity : AppCompatActivity() {
         }
         beginWork("Opening ${entry.name} in this app…")
         Thread {
-            val dest = InAppPreview.materialize(this, handle, volumePath, entry.name)
+            val (dest, rc) = InAppPreview.materializeResult(this, handle, volumePath, entry.name)
             runOnUiThread {
                 endWork()
                 if (dest == null) {
-                    onStatus("Could not preview ${entry.name} in-app. File may be over 64 MiB, or export failed.")
+                    onStatus(
+                        if (rc == InAppPreview.RC_TOO_LARGE) "${entry.name} is over 64 MiB, too large to preview in-app. Nothing was written."
+                        else "Could not preview ${entry.name} in-app. Export failed (code $rc)."
+                    )
                     return@runOnUiThread
                 }
                 previewNameState.value = entry.name
@@ -3579,7 +3584,7 @@ class MainActivity : AppCompatActivity() {
             -7 -> coded(rc, "VeraCrypt self-test failed. This build will not open a volume.")
             -1 -> coded(rc, "Could not read the container file.")
             -3 -> coded(rc, "Not a VeraCrypt-compatible volume, or the header is damaged.")
-            -4 -> coded(rc, "Missing path or password, or a PIM outside 0 to 2147468.")
+            -4 -> coded(rc, "Missing path or password argument.")
             -5 -> coded(rc, "Not enough memory to open the volume.")
             else -> "Open failed (code $code)."
         }

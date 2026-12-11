@@ -1464,7 +1464,7 @@ static int vc_read_file_unguarded (VcVolume *volume, const char *path, void *buf
 	return fat_copy_file (volume, &entry, buffer, buffer_size, out_size, nullptr);
 }
 
-static int vc_export_file_unguarded (VcVolume *volume, const char *path, const char *dest_path)
+static int vc_export_file_unguarded (VcVolume *volume, const char *path, const char *dest_path, uint64_t max_bytes = 0)
 {
 	VC_ENTER_RC (volume);
 	if (!volume || !path || !dest_path)
@@ -1473,7 +1473,7 @@ static int vc_export_file_unguarded (VcVolume *volume, const char *path, const c
 	if (ex < 0)
 		return ex;
 	if (ex)
-		return vc_exfat_export (volume, path, dest_path);
+		return vc_exfat_export (volume, path, dest_path, max_bytes);
 
 	VcDirEntry entry;
 	int rc = fat_find_path (volume, path, &entry);
@@ -1481,6 +1481,8 @@ static int vc_export_file_unguarded (VcVolume *volume, const char *path, const c
 		return rc;
 	if (entry.is_dir)
 		return VC_ERR_UNSUPPORTED;
+	if (max_bytes && entry.size > max_bytes)
+		return VC_ERR_TOO_LARGE;
 
 	FILE *out = fopen (dest_path, "wb");
 	if (!out)
@@ -3933,4 +3935,9 @@ int vc_rename (VcVolume *volume, const char *path, const char *new_name)
 int vc_wipe_free_space (VcVolume *volume)
 {
 	return vc_fs_guard ([&] () { return vc_wipe_free_space_unguarded (volume); });
+}
+
+int vc_export_file_max (VcVolume *volume, const char *path, const char *dest_path, uint64_t max_bytes)
+{
+	return vc_fs_guard ([&] () { return vc_export_file_unguarded (volume, path, dest_path, max_bytes); });
 }

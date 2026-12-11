@@ -1076,7 +1076,12 @@ class CrossPortGuiParityTests(unittest.TestCase):
         self.assertIn("generatePassword(64)", main)
         self.assertIn("64-character password", main)
         lock = main.split("private fun lockSession")[1].split("private fun panicWipe")[0]
-        self.assertNotIn("SensitiveClipboard.forget", lock)
+        # #60: Dismount / idle / lock / wipe clear only our own copied password;
+        # Home (dismountOnLeave) keeps it for pasting into Notes.
+        self.assertIn("SensitiveClipboard.forgetOwn(this)", lock)
+        self.assertNotIn("SensitiveClipboard.forget(", lock)
+        leave = main.split("private fun dismountOnLeave()")[1].split("\n    }\n")[0]
+        self.assertNotIn("SensitiveClipboard.forget", leave)
         onstop = main.split("override fun onStop()")[1].split("internal fun closeMountedVolume()")[0]
         self.assertIn("dismountOnLeave()", onstop)
         self.assertNotIn("lockSession()", onstop)
@@ -1095,7 +1100,10 @@ class CrossPortGuiParityTests(unittest.TestCase):
         self.assertIn("Copy once", view)
         self.assertIn("64-character password", view)
         lock = view.split("func lockSession")[1].split("func panicWipe")[0]
+        self.assertIn("SensitivePaste.forgetOwn()", lock)
         self.assertNotIn("SensitivePaste.forget()", lock)
+        leave = view.split("func dismountOnLeave()")[1].split("\n    }\n")[0]
+        self.assertNotIn("SensitivePaste.forget", leave)
         self.assertIn("dismountOnLeave()", view)
         self.assertIn("Create form kept", view)
         self.assertIn("generatePassword(length: Int32 = 64)", read("ports/ios/VCPort/VcMobileBridge.swift"))

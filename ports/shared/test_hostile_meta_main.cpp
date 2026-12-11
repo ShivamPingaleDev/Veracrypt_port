@@ -6,7 +6,7 @@
  code distribution packages.
 
  Hostile metadata tests (bundle B5: #18 #52 #58 #59; #47 is in
- vc_security_test). Everything here is data the author of a volume
+ vc_security_test), plus the preview export cap of #29. Everything here is data the author of a volume
  controls once the password is right: the FAT or exFAT boot sector, FAT
  links, directory entries, and the PIM field. Each test writes a crafted
  value through the C API (vc_write on the decrypted volume), then checks
@@ -566,6 +566,44 @@ static void test_exfat_runs (void)
 	unlink (p.c_str ());
 }
 
+/* ---- #29: preview export cap ------------------------------------------ */
+
+static void test_export_cap (void)
+{
+	printf ("Preview export cap (#29)\n");
+	for (const char *fs : { "FAT", "exFAT" })
+	{
+		std::string p = temp_path ("cap");
+		if (create (p, fs) != VC_OK)
+		{
+			expect (false, "create volume");
+			continue;
+		}
+		int err = 0;
+		VcVolume *v = open_vol (p, &err);
+		std::string src = make_src ("cap-src", 3000, 5);
+		std::string out = temp_path ("cap-out");
+		unlink (out.c_str ());
+		char msg[128];
+		expect (v && vc_import_file (v, "/", src.c_str (), "c.txt") == VC_OK, "import a 3000-byte file");
+		snprintf (msg, sizeof (msg), "%s: over the cap is VC_ERR_TOO_LARGE", fs);
+		expect (vc_export_file_max (v, "/c.txt", out.c_str (), 2999) == VC_ERR_TOO_LARGE, msg);
+		snprintf (msg, sizeof (msg), "%s: and the destination was never created", fs);
+		expect (!exists (out), msg);
+		snprintf (msg, sizeof (msg), "%s: exactly the cap exports", fs);
+		expect (vc_export_file_max (v, "/c.txt", out.c_str (), 3000) == VC_OK, msg);
+		struct stat st;
+		expect (stat (out.c_str (), &st) == 0 && st.st_size == 3000, "all 3000 bytes");
+		unlink (out.c_str ());
+		expect (vc_export_file_max (v, "/c.txt", out.c_str (), 0) == VC_OK, "0 means no limit");
+		if (v)
+			vc_close (v);
+		unlink (src.c_str ());
+		unlink (out.c_str ());
+		unlink (p.c_str ());
+	}
+}
+
 int main (void)
 {
 	vc_runtime_prepare ();
@@ -573,6 +611,7 @@ int main (void)
 	test_fat_lfn_checksum ();
 	test_fat_geometry_and_loops ();
 	test_exfat_runs ();
+	test_export_cap ();
 	printf ("%d passed, %d failed\n", gPass, gFail);
 	if (gFail)
 	{
