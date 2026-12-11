@@ -89,7 +89,11 @@ class BiometricVault(private val context: Context) {
             .setTitle(title)
             .setSubtitle("Fingerprint, face, or screen lock PIN / password")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            builder.setAllowedAuthenticators(authenticators())
+            // Presence check only (no key is released here): PIN is fine.
+            builder.setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
         } else {
             @Suppress("DEPRECATION")
             builder.setDeviceCredentialAllowed(true)
@@ -124,14 +128,12 @@ class BiometricVault(private val context: Context) {
         }
     }
 
-    private fun authenticators(): Int {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        } else {
-            BiometricManager.Authenticators.BIOMETRIC_STRONG
-        }
-    }
+    /**
+     * #48: strong biometrics only. With DEVICE_CREDENTIAL allowed, the device
+     * PIN could unwrap the stored factors, and a newly enrolled fingerprint
+     * or face could too.
+     */
+    private fun authenticators(): Int = BiometricManager.Authenticators.BIOMETRIC_STRONG
 
     private fun prompt(activity: FragmentActivity, cipher: Cipher, title: String, done: (Cipher?) -> Unit) {
         val prompt = BiometricPrompt(
@@ -151,9 +153,8 @@ class BiometricVault(private val context: Context) {
             .setTitle(title)
             .setSubtitle("VC Port")
             .setAllowedAuthenticators(authenticators())
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            builder.setNegativeButtonText("Cancel")
-        }
+        // Biometric-only prompts need a negative button on every API level.
+        builder.setNegativeButtonText("Cancel")
         prompt.authenticate(builder.build(), BiometricPrompt.CryptoObject(cipher))
     }
 
@@ -182,15 +183,12 @@ class BiometricVault(private val context: Context) {
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setUserAuthenticationRequired(true)
+        // #48: a new fingerprint or face invalidates the key on every API
+        // level, and the device PIN cannot use it.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            spec.setUserAuthenticationParameters(
-                0,
-                KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL
-            )
-            spec.setInvalidatedByBiometricEnrollment(false)
-        } else {
-            spec.setInvalidatedByBiometricEnrollment(true)
+            spec.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
         }
+        spec.setInvalidatedByBiometricEnrollment(true)
         if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             spec.setIsStrongBoxBacked(true)
         }
@@ -206,7 +204,8 @@ class BiometricVault(private val context: Context) {
     private fun ivFor(path: String) = "iv:$path"
 
     companion object {
-        const val KEY_ALIAS = "vc_port_volume_key_v2"
+        /** v3 (#48): biometric-only, invalidated by enrollment. v2 allowed the PIN. */
+        const val KEY_ALIAS = "vc_port_volume_key_v3"
         const val LEGACY_KEY_ALIAS = "vc_port_volume_key"
     }
 }

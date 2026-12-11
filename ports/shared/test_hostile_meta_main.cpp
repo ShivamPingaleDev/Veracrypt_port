@@ -6,7 +6,8 @@
  code distribution packages.
 
  Hostile metadata tests (bundle B5: #18 #52 #58 #59; #47 is in
- vc_security_test), plus the preview export cap of #29. Everything here is data the author of a volume
+ vc_security_test), plus the preview export cap of #29 and the nested
+ secret check of #38 (bundle B6). Everything here is data the author of a volume
  controls once the password is right: the FAT or exFAT boot sector, FAT
  links, directory entries, and the PIM field. Each test writes a crafted
  value through the C API (vc_write on the decrypted volume), then checks
@@ -604,6 +605,99 @@ static void test_export_cap (void)
 	}
 }
 
+/* ---- #38: nested volume must not share the outer secret ---------------- */
+
+static int create_nested (const std::string &path, const char *pw, const char *kf,
+	const char *hpw, const char *hkf, int hpim = 1)
+{
+	unlink (path.c_str ());
+	VcCreateOptions o = {};
+	o.path = path.c_str ();
+	o.password = pw;
+	o.password_len = strlen (pw);
+	o.pim = 1;
+	o.size_bytes = 8 * kMiB;
+	o.cipher = "AES";
+	o.kdf = "HMAC-SHA-512";
+	o.filesystem = "FAT";
+	const char *outerKeys[1] = { kf };
+	const char *innerKeys[1] = { hkf };
+	if (kf)
+	{
+		o.keyfiles = outerKeys;
+		o.keyfile_count = 1;
+	}
+	o.hidden_size_bytes = 2 * kMiB;
+	o.hidden_password = hpw;
+	o.hidden_password_len = strlen (hpw);
+	o.hidden_pim = hpim;
+	if (hkf)
+	{
+		o.hidden_keyfiles = innerKeys;
+		o.hidden_keyfile_count = 1;
+	}
+	return vc_create_volume (&o);
+}
+
+static void test_nested_same_secret (void)
+{
+	printf ("Nested volume with the outer secret (#38)\n");
+	std::string k1 = temp_path ("kf1");
+	std::string k2 = temp_path ("kf2");
+	expect (vc_generate_keyfile (k1.c_str (), 64) == VC_OK && vc_generate_keyfile (k2.c_str (), 64) == VC_OK,
+		"two keyfiles");
+	std::string p = temp_path ("nest");
+	expect (create_nested (p, "", k1.c_str (), "", k1.c_str ()) == VC_ERR_NESTED_SAME,
+		"empty password + the same keyfile on both: refused");
+	expect (!exists (p), "and no header was written (no file)");
+	expect (create_nested (p, "same-pw-123456789", nullptr, "same-pw-123456789", nullptr) == VC_ERR_NESTED_SAME,
+		"the same password and no keyfiles: refused");
+	expect (create_nested (p, "same-pw-123456789", k1.c_str (), "same-pw-123456789", k1.c_str ()) == VC_ERR_NESTED_SAME,
+		"the same password and the same keyfile: refused");
+	expect (create_nested (p, "same-pw-123456789", nullptr, "same-pw-123456789", nullptr, 2) == VC_ERR_NESTED_SAME,
+		"the same password with a different PIM: still refused");
+	std::string padded ("same-pw-123456789");
+	padded.push_back ('\0');
+	{
+		/* "pw" and "pw\0" are the same HMAC key. */
+		unlink (p.c_str ());
+		VcCreateOptions o = {};
+		o.path = p.c_str ();
+		o.password = "same-pw-123456789";
+		o.password_len = 17;
+		o.pim = 1;
+		o.size_bytes = 8 * kMiB;
+		o.cipher = "AES";
+		o.kdf = "HMAC-SHA-512";
+		o.filesystem = "FAT";
+		o.hidden_size_bytes = 2 * kMiB;
+		o.hidden_password = padded.data ();
+		o.hidden_password_len = padded.size ();
+		o.hidden_pim = 1;
+		expect (vc_create_volume (&o) == VC_ERR_NESTED_SAME, "a trailing NUL is the same secret: refused");
+	}
+	expect (create_nested (p, "", k1.c_str (), "", k2.c_str ()) == VC_OK, "different keyfiles: created");
+	expect (create_nested (p, "same-pw-123456789", k1.c_str (), "same-pw-123456789", k2.c_str ()) == VC_OK,
+		"the same password with different keyfiles: created");
+	expect (create_nested (p, "outer-pw-123456789", nullptr, "inner-pw-123456789", nullptr) == VC_OK,
+		"different passwords: created");
+	{
+		VcOpenOptions o = {};
+		o.path = p.c_str ();
+		o.password = "inner-pw-123456789";
+		o.password_len = strlen (o.password);
+		o.pim = 1;
+		int err = 0;
+		VcVolume *v = vc_open (&o, &err);
+		expect (v != nullptr, "the nested volume opens with its own password");
+		if (v)
+			vc_close (v);
+	}
+	unlink (p.c_str ());
+	unlink (k1.c_str ());
+	unlink (k2.c_str ());
+}
+
 int main (void)
 {
 	vc_runtime_prepare ();
@@ -612,6 +706,7 @@ int main (void)
 	test_fat_geometry_and_loops ();
 	test_exfat_runs ();
 	test_export_cap ();
+	test_nested_same_secret ();
 	printf ("%d passed, %d failed\n", gPass, gFail);
 	if (gFail)
 	{

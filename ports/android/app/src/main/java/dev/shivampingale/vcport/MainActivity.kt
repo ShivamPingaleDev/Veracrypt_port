@@ -2482,6 +2482,7 @@ class MainActivity : AppCompatActivity() {
     private fun createErrorMessage(rc: Int): String {
         return when (rc) {
             -4 -> coded(rc, "Missing path, password, or size.")
+            -14 -> coded(rc, "The nested volume needs a different password or keyfiles than the outer volume. Nothing was written.")
             -6 -> coded(rc, "That cipher or KDF is not available in this build.")
             -5 -> coded(rc, "Not enough memory to create the volume.")
             -2 -> coded(rc, "Password or PIM was rejected.")
@@ -3341,19 +3342,53 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (uris.isEmpty()) return
-        val copied = uris.mapNotNull { uri ->
-            ShareHelper.copyIncoming(this, uri, null)
-        }
-        if (copied.isEmpty()) {
-            statusState.value = "Could not read the shared file."
+        // #15: this path is exported, so the stream may be huge or never end.
+        // Copy off the main thread, within a byte budget, one at a time.
+        if (!incomingBusy.compareAndSet(false, true)) {
+            statusState.value = "Still receiving the last shared file. Try again when it is done."
             return
         }
-        incomingState.value = copied.first()
-        val first = copied.first()
-        if (uris.isNotEmpty()) {
-            ShareHelper.persistRead(this, uris.first())
-            containerUriState.value = uris.first()
+        statusState.value = "Receiving shared file…"
+        Thread {
+            var first: File? = null
+            var firstUri = uris.first()
+            var refused = 0
+            try {
+                for (uri in uris) {
+                    val (file, outcome) = ShareHelper.copyIncomingBounded(this, uri, null)
+                    if (outcome == IncomingCopy.Outcome.TOO_LARGE) refused++
+                    if (file != null) {
+                        first = file
+                        firstUri = uri
+                        break
+                    }
+                }
+            } finally {
+                runOnUiThread {
+                    try {
+                        finishIncoming(firstUri, first, refused)
+                    } finally {
+                        incomingBusy.set(false)
+                    }
+                }
+            }
+        }.start()
+    }
+
+    /** One shared/received file at a time (#15). */
+    internal val incomingBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun finishIncoming(uri: Uri, first: File?, refused: Int) {
+        if (first == null) {
+            statusState.value = if (refused > 0)
+                "The shared file is larger than the free app storage allows. Nothing was kept."
+            else
+                "Could not read the shared file."
+            return
         }
+        incomingState.value = first
+        ShareHelper.persistRead(this, uri)
+        containerUriState.value = uri
         tabState.intValue = 0
         pathState.value = copyIncomingAsContainer(first)
         containerLabelState.value = first.name

@@ -773,7 +773,7 @@ struct ContentView: View {
         let hiddenKeys = hiddenKeyfileURLs.map(\.path)
         var filesystem = createFilesystem
         if sizeBytes >= 4 * 1024 * 1024 * 1024 { filesystem = "exFAT" }
-        let fullFormat = createFullFormat
+        let fullFormat = createFullFormat || createHidden
         DispatchQueue.global(qos: .userInitiated).async {
             let rc = VcMobileBridge.createVolume(
                 path: dest.path,
@@ -2180,6 +2180,7 @@ struct ContentView: View {
         case -6: return coded(code, "That cipher or KDF is not available in this build.")
         case -5: return coded(code, "Not enough memory to create the volume.")
         case -4: return coded(code, "Missing path, password, or size.")
+        case -14: return coded(code, "The nested volume needs a different password or keyfiles than the outer volume. Nothing was written.")
         case -3: return coded(code, "The volume could not be formatted.")
         case -2: return coded(code, "Password or PIM was rejected.")
         case -1: return coded(code, "Could not write the container file.")

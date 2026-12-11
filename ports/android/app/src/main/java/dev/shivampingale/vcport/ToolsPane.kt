@@ -441,7 +441,8 @@ internal fun MainActivity.ToolsPane(
         Text("Wipe cached passwords", style = MaterialTheme.typography.titleMedium)
         OutlinedButton(
             onClick = {
-
+                // #48: stored biometric factors go too, as on panic.
+                Hardening.forgetDeviceUnlock(this@ToolsPane)
                 closeOpenVolumes("Wipe cached passwords complete. Volume closed.")
             },
             enabled = !busy,

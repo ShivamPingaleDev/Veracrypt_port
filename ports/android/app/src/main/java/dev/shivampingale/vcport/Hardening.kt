@@ -146,7 +146,7 @@ object Hardening {
             val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             // Literal key aliases on purpose: Hardening must not load the biometric
             // vault class (host contract test_hardening_source_contracts).
-            for (alias in listOf("vc_port_volume_key_v2", "vc_port_volume_key")) {
+            for (alias in listOf("vc_port_volume_key_v3", "vc_port_volume_key_v2", "vc_port_volume_key")) {
                 if (store.containsAlias(alias)) {
                     store.deleteEntry(alias)
                 }

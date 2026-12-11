@@ -38,7 +38,10 @@ enum VcError
 	VC_ERR_DAMAGED = -12,
 	/* vc_export_file_max: the file is larger than the caller's limit.
 	 * Nothing was written (#29). */
-	VC_ERR_TOO_LARGE = -13
+	VC_ERR_TOO_LARGE = -13,
+	/* vc_create_volume: the nested volume's password and keyfiles mix to
+	 * the same secret as the outer volume's (#38). Nothing was written. */
+	VC_ERR_NESTED_SAME = -14
 	/* Predictable degradation. The same code always does the same thing.
 	 *  0  OK. The operation finished.
 	 * -1  IO. Stay on the current screen. Nothing new is mounted.
@@ -103,7 +106,8 @@ typedef struct VcCreateOptions
 	size_t hidden_keyfile_count;
 	/* "FAT", "exFAT", or empty: FAT below 4 GiB, exFAT at 4 GiB and above. */
 	const char *filesystem;
-	/* 0 = quick format (default). 1 = fill data area before FAT (slow; plausible deniability). */
+	/* 0 = quick format (default). 1 = fill data area before FAT (slow; plausible deniability).
+	 * With a nested volume the outer data area is always filled (#43). */
 	int full_format;
 } VcCreateOptions;
 

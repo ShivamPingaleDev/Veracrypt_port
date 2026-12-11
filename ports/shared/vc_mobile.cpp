@@ -391,6 +391,29 @@ static bool pim_ok (int pim)
 	return pim >= 0 && pim <= VC_MAX_PIM;
 }
 
+/* #38: the outer and nested secrets after keyfile mixing, compared in
+ * constant time. Trailing zero bytes are ignored, because HMAC pads a short
+ * key with zeros: "pw" and "pw\0" derive the same PBKDF2 key, so they are
+ * the same secret here too. */
+static bool same_secret (const VolumePassword &a, const VolumePassword &b)
+{
+	size_t na = a.Size (), nb = b.Size ();
+	const uint8 *pa = a.DataPtr (), *pb = b.DataPtr ();
+	while (na > 0 && pa[na - 1] == 0)
+		--na;
+	while (nb > 0 && pb[nb - 1] == 0)
+		--nb;
+	const size_t n = na > nb ? na : nb;
+	volatile uint8 diff = (uint8) (na != nb);
+	for (size_t i = 0; i < n; ++i)
+	{
+		const uint8 x = i < a.Size () ? pa[i] : 0;
+		const uint8 y = i < b.Size () ? pb[i] : 0;
+		diff |= (uint8) (x ^ y);
+	}
+	return diff == 0;
+}
+
 static shared_ptr <KeyfileList> MakeKeyfilesFrom (const char *const *keyfiles, size_t count)
 {
 	if (!keyfiles || count == 0)
@@ -3163,6 +3186,11 @@ int vc_create_volume (const VcCreateOptions *options)
 			shared_ptr <KeyfileList> hiddenKeys = MakeKeyfilesFrom (options->hidden_keyfiles, options->hidden_keyfile_count);
 			if (hiddenKeys)
 				hiddenPassword = Keyfile::ApplyListToPassword (hiddenKeys, hiddenPassword);
+			/* #38: the same secret would always open the outer volume and
+			 * still decrypt the nested header. Refuse before any header is
+			 * written (the file is created only below). */
+			if (same_secret (*password, *hiddenPassword))
+				return VC_ERR_NESTED_SAME;
 			shared_ptr <Pkcs5Kdf> hiddenKdf = FindKdf (
 				options->kdf && options->kdf[0] ? options->kdf : "HMAC-SHA-512");
 			const char *hiddenCipher = options->cipher && options->cipher[0] ? options->cipher : "AES(Twofish(Serpent))";
@@ -3210,7 +3238,12 @@ int vc_create_volume (const VcCreateOptions *options)
 		/* Full format covers the whole outer data area, including the nested
 		 * volume. The nested call only writes its filesystem on top. Skipping
 		 * that region leaves a zero hole where the nested volume sits. */
-		const int outerFull = options->full_format != 0 ? 1 : 0;
+		/* #43: with a nested volume, quick format is not an option. A quick
+		 * outer format left the space around the nested volume as zeros, so
+		 * the nested ciphertext stood out by offset and size without any
+		 * password. The outer data area is always filled with random
+		 * ciphertext first. */
+		const int outerFull = (options->full_format != 0 || hiddenSize > 0) ? 1 : 0;
 		rc = FormatOpened (options->path, pw, pwLen, options->pim,
 			options->keyfiles, options->keyfile_count, outerDataSize, useExfat,
 			outerFull, 0, 0);
