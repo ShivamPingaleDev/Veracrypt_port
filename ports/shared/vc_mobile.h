@@ -35,7 +35,13 @@ enum VcError
 	/* A folder on the volume is damaged or larger than the filesystem
 	 * allows (FAT: 65536 entries), or a cluster chain points outside the
 	 * volume. The call changed nothing. Check the volume on a computer. */
-	VC_ERR_DAMAGED = -12
+	VC_ERR_DAMAGED = -12,
+	/* vc_export_file_max: the file is larger than the caller's limit.
+	 * Nothing was written (#29). */
+	VC_ERR_TOO_LARGE = -13,
+	/* vc_create_volume: the nested volume's password and keyfiles mix to
+	 * the same secret as the outer volume's (#38). Nothing was written. */
+	VC_ERR_NESTED_SAME = -14
 	/* Predictable degradation. The same code always does the same thing.
 	 *  0  OK. The operation finished.
 	 * -1  IO. Stay on the current screen. Nothing new is mounted.
@@ -100,7 +106,8 @@ typedef struct VcCreateOptions
 	size_t hidden_keyfile_count;
 	/* "FAT", "exFAT", or empty: FAT below 4 GiB, exFAT at 4 GiB and above. */
 	const char *filesystem;
-	/* 0 = quick format (default). 1 = fill data area before FAT (slow; plausible deniability). */
+	/* 0 = quick format (default). 1 = fill data area before FAT (slow; plausible deniability).
+	 * With a nested volume the outer data area is always filled (#43). */
 	int full_format;
 } VcCreateOptions;
 
@@ -150,6 +157,10 @@ int vc_list_dir (VcVolume *volume, const char *path, VcDirEntry *entries, int ma
 int vc_list_dir_from (VcVolume *volume, const char *path, VcDirEntry *entries, int max_entries, int skip);
 int vc_read_file (VcVolume *volume, const char *path, void *buffer, size_t buffer_size, size_t *out_size);
 int vc_export_file (VcVolume *volume, const char *path, const char *dest_path);
+/* As vc_export_file, but refuses with VC_ERR_TOO_LARGE before dest_path is
+ * created when the file is larger than max_bytes (0 = no limit). For
+ * previews: a file over the cap never reaches the disk as plaintext (#29). */
+int vc_export_file_max (VcVolume *volume, const char *path, const char *dest_path, uint64_t max_bytes);
 int vc_import_file (VcVolume *volume, const char *dest_dir, const char *src_path, const char *dest_name);
 int vc_delete_file (VcVolume *volume, const char *path);
 int vc_mkdir (VcVolume *volume, const char *parent_dir, const char *name);

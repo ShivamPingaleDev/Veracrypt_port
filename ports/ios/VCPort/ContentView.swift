@@ -393,6 +393,14 @@ struct ContentView: View {
     var sessionRoot: some View {
         sessionDialogs
             .onChange(of: scenePhase) { phase in
+                if phase != .active && previewItem != nil {
+                    // #20: the app-switcher snapshot can be taken while the
+                    // scene is only inactive, and a sheet sits above the
+                    // in-view PrivacyCover. Drop the plaintext preview now;
+                    // PrivacyShield covers the whole window, sheets included.
+                    previewItem = nil
+                    InAppPreview.wipe()
+                }
                 if phase == .background && !holdingForPicker {
                     if busy {
                         deferLeaveUntilWorkEnds()
@@ -753,19 +761,19 @@ struct ContentView: View {
         let dest = FileManager.default.temporaryDirectory.appendingPathComponent(Self.sanitizeDisguiseName(createFileName))
         beginWork("Creating \(SizeUnit.formatBytes(sizeBytes)) \(createCipher) / \(createKdf) volume…")
         let password = createPassword
-        let pim = Int32(createPim) ?? 0
+        let pim = Pim.value(createPim)
         let cipher = createCipher
         let kdf = createKdf
         let keys = keyfileURLs.map(\.path)
         let hiddenPw = createHidden ? createHiddenPassword : ""
-        let hiddenPimVal = Int32(createHiddenPim) ?? 0
+        let hiddenPimVal = Pim.value(createHiddenPim)
         let nested = createHidden
         let basket = basketURLs
         let hashes = basketHashes
         let hiddenKeys = hiddenKeyfileURLs.map(\.path)
         var filesystem = createFilesystem
         if sizeBytes >= 4 * 1024 * 1024 * 1024 { filesystem = "exFAT" }
-        let fullFormat = createFullFormat
+        let fullFormat = createFullFormat || createHidden
         DispatchQueue.global(qos: .userInitiated).async {
             let rc = VcMobileBridge.createVolume(
                 path: dest.path,
@@ -933,11 +941,11 @@ struct ContentView: View {
         let readOnly = readOnlyOpen
         let tcMode = trueCryptMode
         let pimText = pim
-        let pimValue = Int32(pimText) ?? 0
+        let pimValue = Pim.value(pimText)
         let keys = keyfileURLs
         let protect = protectHidden
         let hiddenPw = hiddenProtectPassword
-        let hiddenPimValue = Int32(hiddenProtectPim) ?? 0
+        let hiddenPimValue = Pim.value(hiddenProtectPim)
         DispatchQueue.global(qos: .userInitiated).async {
             let keyfilePaths = keys.map(\.path)
             var error: Int32 = 0
@@ -1712,6 +1720,8 @@ struct ContentView: View {
         finishStatus: String =
             "Dismounted. Session cleared."
     ) {
+        // #60: a copied generated password does not outlive the session.
+        SensitivePaste.forgetOwn()
         let volumes = mountedVolumes
         let saving = !volumes.isEmpty
         if !saving {
@@ -1844,11 +1854,13 @@ struct ContentView: View {
         }
         beginWork("Opening \(entry.name) in this app…")
         DispatchQueue.global(qos: .userInitiated).async {
-            let dest = InAppPreview.materialize(handle: handle, volumePath: volumePath, name: entry.name)
+            let result = InAppPreview.materializeResult(handle: handle, volumePath: volumePath, name: entry.name)
             DispatchQueue.main.async {
                 endWork()
-                guard let dest else {
-                    status = "Could not preview \(entry.name) in-app. File may be over 64 MiB, or export failed."
+                guard let dest = result.url else {
+                    status = result.rc == InAppPreview.rcTooLarge
+                        ? "\(entry.name) is over 64 MiB, too large to preview in-app. Nothing was written."
+                        : "Could not preview \(entry.name) in-app. Export failed (code \(result.rc))."
                     return
                 }
                 previewItem = InAppPreviewItem(url: dest, name: entry.name)
@@ -2168,6 +2180,7 @@ struct ContentView: View {
         case -6: return coded(code, "That cipher or KDF is not available in this build.")
         case -5: return coded(code, "Not enough memory to create the volume.")
         case -4: return coded(code, "Missing path, password, or size.")
+        case -14: return coded(code, "The nested volume needs a different password or keyfiles than the outer volume. Nothing was written.")
         case -3: return coded(code, "The volume could not be formatted.")
         case -2: return coded(code, "Password or PIM was rejected.")
         case -1: return coded(code, "Could not write the container file.")
@@ -2365,9 +2378,9 @@ struct ContentView: View {
         let pimUsed = unlock.pim
         let nextPim: Int32 = {
             if newPassword.isEmpty && (newPim.isEmpty || newPim == "0") {
-                return Int32(pimUsed) ?? 0
+                return Pim.value(pimUsed)
             }
-            return Int32(newPim) ?? 0
+            return Pim.value(newPim)
         }()
         let sessionKeys = unlock.keyfiles
         let sessionKeyURLs = keyfileURLs
@@ -2386,7 +2399,7 @@ struct ContentView: View {
                 let rc = VcMobileBridge.changeHeader(
                     path: cache.path,
                     password: text,
-                    pim: Int32(pimUsed) ?? 0,
+                    pim: Pim.value(pimUsed),
                     keyfiles: unlockKeys,
                     backup: backup,
                     newPassword: newPassword,
@@ -2513,7 +2526,7 @@ struct ContentView: View {
                 volumePath: cache.path,
                 backupPath: dest.path,
                 password: unlock.password,
-                pim: Int32(unlock.pim) ?? 0,
+                pim: Pim.value(unlock.pim),
                 keyfiles: unlock.keyfiles
             )
             unlock.temps.forEach { try? FileManager.default.removeItem(at: $0) }
@@ -2549,7 +2562,7 @@ struct ContentView: View {
                     volumePath: cache.path,
                     backupPath: backupPath,
                     password: unlock.password,
-                    pim: Int32(unlock.pim) ?? 0,
+                    pim: Pim.value(unlock.pim),
                     keyfiles: unlock.keyfiles
                 )
                 unlock.temps.forEach { try? FileManager.default.removeItem(at: $0) }

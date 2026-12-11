@@ -2014,6 +2014,8 @@ class MainActivity : AppCompatActivity() {
         finishStatus: String =
             "Dismounted. Session cleared."
     ) {
+        // #60: a copied generated password does not outlive the session.
+        SensitiveClipboard.forgetOwn(this)
         val volumes = mountedVolumesState.value
         val saving = volumes.isNotEmpty()
         if (saving && !busyState.value) beginWork("Saving and dismounting…")
@@ -2377,13 +2379,13 @@ class MainActivity : AppCompatActivity() {
                 val rc = NativeBridge.createVolume(
                     dest.absolutePath,
                     password,
-                    pimText.toIntOrNull() ?: 0,
+                    Pim.value(pimText),
                     bytes,
                     cipher,
                     kdf,
                     temps.map { it.absolutePath }.toTypedArray(),
                     if (hidden) hiddenPassword else "",
-                    hiddenPimText.toIntOrNull() ?: 0,
+                    Pim.value(hiddenPimText),
                     if (hidden) nestedBytes else 0L,
                     hiddenTemps.map { it.absolutePath }.toTypedArray(),
                     fs,
@@ -2396,7 +2398,7 @@ class MainActivity : AppCompatActivity() {
                     val handle = NativeBridge.openVolume(
                         dest.absolutePath,
                         password,
-                        pimText.toIntOrNull() ?: 0,
+                        Pim.value(pimText),
                         false,
                         temps.map { it.absolutePath }.toTypedArray(),
                         false,
@@ -2480,6 +2482,7 @@ class MainActivity : AppCompatActivity() {
     private fun createErrorMessage(rc: Int): String {
         return when (rc) {
             -4 -> coded(rc, "Missing path, password, or size.")
+            -14 -> coded(rc, "The nested volume needs a different password or keyfiles than the outer volume. Nothing was written.")
             -6 -> coded(rc, "That cipher or KDF is not available in this build.")
             -5 -> coded(rc, "Not enough memory to create the volume.")
             -2 -> coded(rc, "Password or PIM was rejected.")
@@ -2636,9 +2639,9 @@ class MainActivity : AppCompatActivity() {
         }
         val pimUsed = unlockPimText(password, pimText)
         val nextPim = if (newPassword.isEmpty() && (newPimText.isBlank() || newPimText == "0")) {
-            pimUsed.toIntOrNull() ?: 0
+            Pim.value(pimUsed)
         } else {
-            newPimText.toIntOrNull() ?: 0
+            Pim.value(newPimText)
         }
         withHeaderTarget(path, onHandle, onEntries, onStatus) { resolved, sourceUri, key ->
         beginWork("Rewriting volume header…")
@@ -2674,7 +2677,7 @@ class MainActivity : AppCompatActivity() {
                 val rc = NativeBridge.changeHeader(
                     resolved,
                     text,
-                    pimUsed.toIntOrNull() ?: 0,
+                    Pim.value(pimUsed),
                     temps.map { it.absolutePath }.toTypedArray(),
                     useBackupHeader,
                     newPassword,
@@ -2855,7 +2858,7 @@ class MainActivity : AppCompatActivity() {
                     resolved,
                     dest.absolutePath,
                     text,
-                    pimUsed.toIntOrNull() ?: 0,
+                    Pim.value(pimUsed),
                     temps.map { it.absolutePath }.toTypedArray()
                 )
                 runOnUiThread {
@@ -2926,7 +2929,7 @@ class MainActivity : AppCompatActivity() {
                     resolved,
                     backup.absolutePath,
                     text,
-                    pimUsed.toIntOrNull() ?: 0,
+                    Pim.value(pimUsed),
                     temps.map { it.absolutePath }.toTypedArray()
                 )
                 backup.delete()
@@ -3233,13 +3236,13 @@ class MainActivity : AppCompatActivity() {
                 val result = NativeBridge.openVolume(
                     resolved,
                     text,
-                    if (trueCryptMode) 0 else (pimText.toIntOrNull() ?: 0),
+                    if (trueCryptMode) 0 else Pim.value(pimText),
                     useBackupHeader,
                     temps.map { it.absolutePath }.toTypedArray(),
                     readOnly,
                     protectHidden,
                     if (protectHidden) hiddenPassword else "",
-                    if (protectHidden) (hiddenPimText.toIntOrNull() ?: 0) else 0
+                    if (protectHidden) Pim.value(hiddenPimText) else 0
                 )
                 if (!NativeBridge.isOpen(result)) {
                     runOnUiThread {
@@ -3339,19 +3342,53 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (uris.isEmpty()) return
-        val copied = uris.mapNotNull { uri ->
-            ShareHelper.copyIncoming(this, uri, null)
-        }
-        if (copied.isEmpty()) {
-            statusState.value = "Could not read the shared file."
+        // #15: this path is exported, so the stream may be huge or never end.
+        // Copy off the main thread, within a byte budget, one at a time.
+        if (!incomingBusy.compareAndSet(false, true)) {
+            statusState.value = "Still receiving the last shared file. Try again when it is done."
             return
         }
-        incomingState.value = copied.first()
-        val first = copied.first()
-        if (uris.isNotEmpty()) {
-            ShareHelper.persistRead(this, uris.first())
-            containerUriState.value = uris.first()
+        statusState.value = "Receiving shared file…"
+        Thread {
+            var first: File? = null
+            var firstUri = uris.first()
+            var refused = 0
+            try {
+                for (uri in uris) {
+                    val (file, outcome) = ShareHelper.copyIncomingBounded(this, uri, null)
+                    if (outcome == IncomingCopy.Outcome.TOO_LARGE) refused++
+                    if (file != null) {
+                        first = file
+                        firstUri = uri
+                        break
+                    }
+                }
+            } finally {
+                runOnUiThread {
+                    try {
+                        finishIncoming(firstUri, first, refused)
+                    } finally {
+                        incomingBusy.set(false)
+                    }
+                }
+            }
+        }.start()
+    }
+
+    /** One shared/received file at a time (#15). */
+    internal val incomingBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun finishIncoming(uri: Uri, first: File?, refused: Int) {
+        if (first == null) {
+            statusState.value = if (refused > 0)
+                "The shared file is larger than the free app storage allows. Nothing was kept."
+            else
+                "Could not read the shared file."
+            return
         }
+        incomingState.value = first
+        ShareHelper.persistRead(this, uri)
+        containerUriState.value = uri
         tabState.intValue = 0
         pathState.value = copyIncomingAsContainer(first)
         containerLabelState.value = first.name
@@ -3403,11 +3440,14 @@ class MainActivity : AppCompatActivity() {
         }
         beginWork("Opening ${entry.name} in this app…")
         Thread {
-            val dest = InAppPreview.materialize(this, handle, volumePath, entry.name)
+            val (dest, rc) = InAppPreview.materializeResult(this, handle, volumePath, entry.name)
             runOnUiThread {
                 endWork()
                 if (dest == null) {
-                    onStatus("Could not preview ${entry.name} in-app. File may be over 64 MiB, or export failed.")
+                    onStatus(
+                        if (rc == InAppPreview.RC_TOO_LARGE) "${entry.name} is over 64 MiB, too large to preview in-app. Nothing was written."
+                        else "Could not preview ${entry.name} in-app. Export failed (code $rc)."
+                    )
                     return@runOnUiThread
                 }
                 previewNameState.value = entry.name
@@ -4181,7 +4221,7 @@ class MainActivity : AppCompatActivity() {
                     resolved,
                     "",
                     text,
-                    pimUsed.toIntOrNull() ?: 0,
+                    Pim.value(pimUsed),
                     temps.map { it.absolutePath }.toTypedArray()
                 )
                 val commit = commitHeaderToSource(rc, resolved, sourceUri)

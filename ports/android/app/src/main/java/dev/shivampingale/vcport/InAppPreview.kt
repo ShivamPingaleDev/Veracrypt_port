@@ -67,20 +67,33 @@ object InAppPreview {
         Hardening.wipeDir(File(context.cacheDir, DIR))
     }
 
-    fun materialize(context: Context, handle: Long, volumePath: String, name: String): File? {
-        if (!NativeBridge.isOpen(handle)) return null
+    /** Native VC_ERR_TOO_LARGE: over [MAX_BYTES], nothing was written. */
+    const val RC_TOO_LARGE = -13
+
+    /**
+     * Export one file for preview. The size cap is checked by the native
+     * layer before the temp exists (#29), so a file over the cap never
+     * reaches the disk as plaintext. Any failure wipes (overwrite, then
+     * delete) whatever part was written; it used to be a plain delete.
+     */
+    fun materialize(context: Context, handle: Long, volumePath: String, name: String): File? =
+        materializeResult(context, handle, volumePath, name).first
+
+    /** The file, or null and the native code. */
+    fun materializeResult(context: Context, handle: Long, volumePath: String, name: String): Pair<File?, Int> {
+        if (!NativeBridge.isOpen(handle)) return null to -4
         wipe(context)
         val dest = File(dir(context), ShareHelper.safeName(name).ifEmpty { "file" })
-        val rc = NativeBridge.exportFile(handle, volumePath, dest.absolutePath)
-        if (rc != 0 || !dest.isFile || dest.length() <= 0L) {
-            dest.delete()
-            return null
+        val rc = try {
+            NativeBridge.exportFileMax(handle, volumePath, dest.absolutePath, MAX_BYTES)
+        } catch (_: Throwable) {
+            -1
         }
-        if (dest.length() > MAX_BYTES) {
-            dest.delete()
-            return null
+        if (rc != 0 || !dest.isFile || dest.length() <= 0L || dest.length() > MAX_BYTES) {
+            Hardening.wipeFile(dest)
+            return null to (if (rc != 0) rc else -1)
         }
-        return dest
+        return dest to 0
     }
 
     fun readText(file: File): String {
@@ -150,13 +163,28 @@ fun InAppPreviewDialog(file: File, name: String, onClose: () -> Unit) {
     }
 }
 
+/**
+ * Bounds first, then a subsampled decode within [PreviewBudget] (#30).
+ * OutOfMemoryError is an Error, not an Exception: catch Throwable so a
+ * hostile image cannot end the process with the decrypted temp on disk.
+ */
+internal fun decodePreviewImage(file: File): Bitmap? {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val sample = PreviewBudget.sampleSize(bounds.outWidth, bounds.outHeight) ?: return null
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeFile(file.absolutePath, opts)
+    } catch (_: Throwable) {
+        null
+    }
+}
+
 @Composable
 private fun ImagePages(file: File) {
-    val bmp = remember(file) {
-        BitmapFactory.decodeFile(file.absolutePath)
-    }
+    val bmp = remember(file) { decodePreviewImage(file) }
     if (bmp == null) {
-        Text("Could not decode this image in-app.")
+        Text("Could not show this image in-app (damaged, or larger than the preview allows).")
         return
     }
     Image(
@@ -186,7 +214,12 @@ private fun PdfPages(file: File) {
     }
 }
 
-private fun renderPdf(file: File): List<Bitmap> {
+/**
+ * At most 8 pages, each scaled to [PreviewBudget.MAX_PAGE_EDGE] px; a page
+ * with an absurd declared size stops the render (#30). Throwable, not
+ * Exception: OutOfMemoryError must not end the process.
+ */
+internal fun renderPdf(file: File): List<Bitmap> {
     val out = mutableListOf<Bitmap>()
     try {
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
@@ -194,18 +227,20 @@ private fun renderPdf(file: File): List<Bitmap> {
                 val n = minOf(renderer.pageCount, 8)
                 for (i in 0 until n) {
                     renderer.openPage(i).use { page ->
-                        val bmp = Bitmap.createBitmap(
-                            page.width.coerceAtLeast(1),
-                            page.height.coerceAtLeast(1),
-                            Bitmap.Config.ARGB_8888
-                        )
-                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        val size = PreviewBudget.pageBitmapSize(page.width, page.height)
+                            ?: return out
+                        val bmp = Bitmap.createBitmap(size.first, size.second, Bitmap.Config.ARGB_8888)
+                        bmp.eraseColor(android.graphics.Color.WHITE)
+                        val m = android.graphics.Matrix().apply {
+                            setScale(size.first.toFloat() / page.width, size.second.toFloat() / page.height)
+                        }
+                        page.render(bmp, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         out.add(bmp)
                     }
                 }
             }
         }
-    } catch (_: Exception) {
+    } catch (_: Throwable) {
     }
     return out
 }

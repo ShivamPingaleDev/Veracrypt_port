@@ -124,6 +124,16 @@ enum VcMobileBridge {
         }
     }
 
+    /// As exportFile, but returns -13 (too large) before `dest` is created
+    /// when the file is over `maxBytes` (#29).
+    static func exportFileMax(_ handle: OpaquePointer, name: String, dest: String, maxBytes: UInt64) -> Int32 {
+        name.withCString { cName in
+            dest.withCString { cDest in
+                vc_export_file_max(handle, cName, cDest, maxBytes)
+            }
+        }
+    }
+
     /// New names written into a volume are stored precomposed (NFC), the form
     /// Windows, Linux and Android use. iOS file URLs hand names back
     /// decomposed (NFD: "U" + U+0308), which the volume would otherwise keep

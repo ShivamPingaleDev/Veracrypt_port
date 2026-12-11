@@ -40,10 +40,13 @@ enum BiometricStore {
     static func store(path: String, bundle: FactorBundle) -> Bool {
         delete(path: path)
         var error: Unmanaged<CFError>?
+        // #48: current biometric set only. .userPresence let the device
+        // passcode release the factors and survived a newly enrolled face or
+        // finger; .biometryCurrentSet is invalidated by any enrollment change.
         guard let access = SecAccessControlCreateWithFlags(
             nil,
             kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            .userPresence,
+            .biometryCurrentSet,
             &error
         ) else { return false }
         let payload = FactorCodec.encode(bundle)
@@ -59,7 +62,7 @@ enum BiometricStore {
 
     static func load(path: String) -> FactorBundle? {
         let context = LAContext()
-        context.localizedReason = "Unlock with Face ID, Touch ID, or passcode"
+        context.localizedReason = "Unlock with Face ID or Touch ID"
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

@@ -130,6 +130,48 @@ int cluster_in_heap (const Exfat *g, uint32_t c)
  * the end-of-chain mark, at most `cap` clusters (0 = no cap). A link that
  * leaves the heap, is free or bad, ends early, or loops is VC_ERR_DAMAGED.
  * `out` may be null to only check. */
+/* Every cluster of [first, first + count) is marked used in the allocation
+ * bitmap (#58). Reads the bitmap a span at a time, not a byte per cluster. */
+int run_allocated (VcVolume *v, const Exfat *g, uint32_t first, uint64_t count)
+{
+	const uint64_t bit0 = (uint64_t) first - 2;
+	const uint64_t bitEnd = bit0 + count;
+	if (count == 0 || bitEnd > g->cluster_count)
+		return VC_ERR_DAMAGED;
+	const uint64_t byte0 = bit0 / 8;
+	const uint64_t byteEnd = (bitEnd + 7) / 8;
+	const uint64_t base = cluster_off (g, g->bitmap_cluster);
+	uint8_t buf[4096];
+	for (uint64_t at = byte0; at < byteEnd;)
+	{
+		const size_t n = (size_t) std::min<uint64_t> (sizeof (buf), byteEnd - at);
+		if (read_all (v, base + at, buf, n) != VC_OK)
+			return VC_ERR_IO;
+		for (size_t i = 0; i < n; ++i)
+		{
+			const uint64_t b = (at + i) * 8;
+			for (unsigned k = 0; k < 8; ++k)
+			{
+				const uint64_t bit = b + k;
+				if (bit < bit0 || bit >= bitEnd)
+					continue;
+				if (!((buf[i] >> k) & 1))
+					return VC_ERR_DAMAGED; /* the run claims a free cluster */
+			}
+		}
+		at += n;
+	}
+	return VC_OK;
+}
+
+/* A FAT chain that names one cluster twice loops; with a fixed count it
+ * would read the same clusters again instead of ending (#18). */
+bool has_repeat (std::vector<uint32_t> list)
+{
+	std::sort (list.begin (), list.end ());
+	return std::adjacent_find (list.begin (), list.end ()) != list.end ();
+}
+
 int chain_of (VcVolume *v, const Exfat *g, uint32_t first, uint64_t count, int no_fat, uint64_t cap,
 	std::vector<uint32_t> *out)
 {
@@ -139,32 +181,50 @@ int chain_of (VcVolume *v, const Exfat *g, uint32_t first, uint64_t count, int n
 		return VC_ERR_DAMAGED;
 	if (no_fat)
 	{
+		/* A contiguous run must stay inside the heap and inside what the
+		 * bitmap says is allocated, not run on into other files (#58). */
 		if (count == 0 || count > (uint64_t) g->cluster_count + 2 - first)
 			return VC_ERR_DAMAGED;
+		int rc = run_allocated (v, g, first, count);
+		if (rc != VC_OK)
+			return rc;
 		if (out)
 			for (uint64_t i = 0; i < count; ++i)
 				out->push_back (first + (uint32_t) i);
 		return VC_OK;
 	}
+	if (count > g->cluster_count)
+		return VC_ERR_DAMAGED;
+	std::vector<uint32_t> local;
+	std::vector<uint32_t> &list = out ? *out : local;
 	uint32_t c = first;
 	uint64_t n = 0;
 	for (;;)
 	{
-		if (out)
-			out->push_back (c);
+		list.push_back (c);
 		++n;
 		if (count && n == count)
-			return VC_OK;
+			break;
 		uint32_t next = 0;
 		int rc = fat_link (v, g, c, &next);
 		if (rc != VC_OK)
 			return rc;
 		if (next == 0xFFFFFFFFu)
-			return count ? VC_ERR_DAMAGED : VC_OK;
+		{
+			if (count)
+				return VC_ERR_DAMAGED;
+			break;
+		}
 		if (!cluster_in_heap (g, next) || n >= g->cluster_count || (cap && n >= cap))
 			return VC_ERR_DAMAGED;
 		c = next;
 	}
+	if (has_repeat (list))
+	{
+		list.clear ();
+		return VC_ERR_DAMAGED;
+	}
+	return VC_OK;
 }
 
 uint64_t clusters_for (const Exfat *g, uint64_t bytes)
@@ -366,6 +426,28 @@ int parse_boot (VcVolume *v, Exfat *g)
 	g->bitmap_cluster = 0;
 	g->bitmap_bytes = 0;
 
+	/* Geometry against the decrypted volume, in 64-bit arithmetic (#18):
+	 * FAT and heap inside the volume, the FAT long enough to name every
+	 * cluster, the heap after the FAT(s), the root inside the heap. */
+	{
+		const uint64_t vsize = vc_size (v);
+		const uint64_t fats = boot[110] == 2 ? 2 : 1;
+		const uint64_t fatBytes = (uint64_t) g->fat_len * g->bps;
+		const uint64_t heapBytes = (uint64_t) g->cluster_count * g->cluster_size;
+		if (g->cluster_count > 0xFFFFFFF5u || g->fat_sec == 0 || g->fat_len == 0)
+			return VC_ERR_FORMAT;
+		if (fatBytes / 4 < (uint64_t) g->cluster_count + 2)
+			return VC_ERR_FORMAT;
+		if (g->fat_off > vsize || fats * fatBytes > vsize - g->fat_off)
+			return VC_ERR_FORMAT;
+		if (g->heap_off < g->fat_off + fats * fatBytes)
+			return VC_ERR_FORMAT;
+		if (g->heap_off > vsize || heapBytes > vsize - g->heap_off)
+			return VC_ERR_FORMAT;
+		if (!cluster_in_heap (g, g->root_cluster))
+			return VC_ERR_FORMAT;
+	}
+
 	vc_bytes dir;
 	int rc = load_root_dir (v, g, dir);
 	if (rc != VC_OK)
@@ -383,6 +465,15 @@ int parse_boot (VcVolume *v, Exfat *g)
 	}
 	if (g->bitmap_cluster < 2)
 		return VC_ERR_FORMAT;
+	/* The bitmap must hold a bit for every cluster and lie in the heap. */
+	{
+		const uint64_t need = ((uint64_t) g->cluster_count + 7) / 8;
+		if (!cluster_in_heap (g, g->bitmap_cluster) || g->bitmap_bytes < need)
+			return VC_ERR_FORMAT;
+		const uint64_t room = (uint64_t) (g->cluster_count + 2 - g->bitmap_cluster) * g->cluster_size;
+		if (need > room)
+			return VC_ERR_FORMAT;
+	}
 	return 1;
 }
 
@@ -1075,10 +1166,11 @@ int copy_file (VcVolume *v, const Exfat *g, const Found *f, void *buffer, size_t
 		return VC_OK;
 	if (f->entry.first_cluster < 2)
 		return VC_ERR_FORMAT;
-	if (f->no_fat)
 	{
-		/* The whole run must lie in the cluster heap. */
-		int crc = chain_of (v, g, f->entry.first_cluster, clusters_for (g, remaining), 1, 0, nullptr);
+		/* The whole run or chain is checked before a byte is copied: inside
+		 * the heap, allocated, as long as the file, and no loop (#18 #58).
+		 * Export used to follow the entry's size past the end of its run. */
+		int crc = chain_of (v, g, f->entry.first_cluster, clusters_for (g, remaining), f->no_fat, 0, nullptr);
 		if (crc != VC_OK)
 			return crc;
 	}
@@ -1338,7 +1430,7 @@ int vc_exfat_list_dir_from (VcVolume *volume, const char *path, VcDirEntry *entr
 	return parse_dir (dir.data (), dir.size (), entries, max_entries, skip);
 }
 
-int vc_exfat_export (VcVolume *volume, const char *path, const char *dest_path)
+int vc_exfat_export (VcVolume *volume, const char *path, const char *dest_path, uint64_t max_bytes)
 {
 	if (!volume || !path || !dest_path)
 		return VC_ERR_ARGUMENT;
@@ -1350,6 +1442,10 @@ int vc_exfat_export (VcVolume *volume, const char *path, const char *dest_path)
 	rc = find_path (volume, &g, path, &hit);
 	if (rc != VC_OK)
 		return rc;
+	if (hit.entry.is_dir)
+		return VC_ERR_UNSUPPORTED;
+	if (max_bytes && hit.entry.size > max_bytes)
+		return VC_ERR_TOO_LARGE;
 	FILE *out = fopen (dest_path, "wb");
 	if (!out)
 		return VC_ERR_IO;

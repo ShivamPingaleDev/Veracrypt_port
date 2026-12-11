@@ -6,7 +6,9 @@ import SwiftUI
 /// the name is gone before panic returns and the UI never waits on disk I/O.
 /// If the app is killed mid-way the files are already unlinked.
 enum PanicShred {
-    /// Largest file that gets a zero overwrite. Bigger files are only unlinked.
+    /// Largest file overwritten in the caller's thread. A bigger one is
+    /// unlinked first and overwritten through its open handle on the shred
+    /// queue (#29: it used to be only unlinked, leaving plaintext).
     static let overwriteCap = 64 * 1024 * 1024
     static let chunk = 1 << 20
     /// At most this many unlinked files stay open for a background overwrite.
@@ -29,7 +31,7 @@ enum PanicShred {
         }
         let length = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         var handle: FileHandle?
-        if overwrite && length > 0 && length <= overwriteCap && budget > 0 {
+        if overwrite && length > 0 && budget > 0 {
             handle = try? FileHandle(forWritingTo: url)
         }
         try? fm.removeItem(at: url)
@@ -87,7 +89,12 @@ enum PlainWipe {
             return
         }
         let length = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        guard length > 0, length <= overwriteCap, let handle = try? FileHandle(forWritingTo: url) else { return }
+        if length > overwriteCap {
+            // Too big to zero here: unlink now, overwrite in the background.
+            PanicShred.shredOne(url)
+            return
+        }
+        guard length > 0, let handle = try? FileHandle(forWritingTo: url) else { return }
         defer { try? handle.close() }
         let chunk = PanicShred.chunk
         let zeros = Data(count: chunk)

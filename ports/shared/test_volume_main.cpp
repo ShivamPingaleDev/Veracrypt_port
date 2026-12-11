@@ -290,9 +290,14 @@ static void test_quick_and_full_format (void)
 	refill_entropy ();
 	base.path = nestQuick;
 	base.full_format = 0;
-	expect (vc_create_volume (&base) == VC_OK, "create quick nested volume");
-	expect (span_is_zero (nestQuick, nestAt, 4096) == 1,
-		"quick nested volume left the nested free space empty");
+	expect (vc_create_volume (&base) == VC_OK, "create nested volume with the quick toggle");
+	/* #43: a nested volume always gets a filled outer data area. Quick
+	 * format used to leave zeros around the nested volume, which showed
+	 * where it was without a password. */
+	expect (span_is_zero (nestQuick, nestAt, 4096) == 0,
+		"nested volume: no zero hole in the nested free space even with the quick toggle (#43)");
+	expect (span_is_zero (nestQuick, host / 2, 4096) == 0,
+		"nested volume: no zero hole between the outer filesystem and the nested volume (#43)");
 
 	refill_entropy ();
 	base.path = nestFull;

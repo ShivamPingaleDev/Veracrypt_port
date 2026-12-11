@@ -24,7 +24,7 @@ int vc_exfat_probe (VcVolume *volume);
 int vc_exfat_format (VcVolume *volume, uint64_t data_bytes);
 
 int vc_exfat_list_dir_from (VcVolume *volume, const char *path, VcDirEntry *entries, int max_entries, int skip);
-int vc_exfat_export (VcVolume *volume, const char *path, const char *dest_path);
+int vc_exfat_export (VcVolume *volume, const char *path, const char *dest_path, uint64_t max_bytes = 0);
 int vc_exfat_read_file (VcVolume *volume, const char *path, void *buffer, size_t buffer_size, size_t *out_size);
 int vc_exfat_import (VcVolume *volume, const char *dest_dir, const char *src_path, const char *dest_name);
 int vc_exfat_delete (VcVolume *volume, const char *path);

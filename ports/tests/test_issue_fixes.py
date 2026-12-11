@@ -181,6 +181,44 @@ class FsWriteOrderContracts(unittest.TestCase):
         self.assertIn("VCPortTests/FsWriteOrderTests", walk)
 
 
+class MediumBundleSixTests(unittest.TestCase):
+    """B6 (#15 #38 #43 #48). Behaviour: IncomingCopyTest (JVM),
+    vc_hostile_meta_test (#38), vc_volume_test (#43). These keep the app
+    wiring from drifting."""
+
+    def test_incoming_share_is_bounded_and_off_the_main_thread(self) -> None:
+        share = read(KT + "ShareHelper.kt")
+        self.assertIn("IncomingCopy.budget(inbox.usableSpace)", share)
+        self.assertIn('File(inbox, "in-" + java.util.UUID.randomUUID()', share)
+        self.assertNotIn("input.copyTo(output)", share)
+        main = read(KT + "MainActivity.kt")
+        handle = main.split("internal fun handleIncoming(", 1)[1].split("private fun finishIncoming", 1)[0]
+        self.assertIn("Thread {", handle)
+        self.assertIn("copyIncomingBounded", handle)
+
+    def test_nested_volume_always_full_format(self) -> None:
+        native = read("ports/shared/vc_mobile.cpp")
+        self.assertIn("options->full_format != 0 || hiddenSize > 0", native)
+        self.assertIn("fullFormat = createFullFormat || createHidden", read(KT + "CreateVolumeForm.kt"))
+        self.assertIn("let fullFormat = createFullFormat || createHidden", read("ports/ios/VCPort/ContentView.swift"))
+        self.assertIn("if (same_secret (*password, *hiddenPassword))", native)
+
+    def test_biometric_factors_follow_enrollment_and_wipe(self) -> None:
+        vault = read(KT + "BiometricVault.kt")
+        self.assertIn("spec.setInvalidatedByBiometricEnrollment(true)", vault)
+        self.assertNotIn("setInvalidatedByBiometricEnrollment(false)", vault)
+        self.assertNotIn("AUTH_DEVICE_CREDENTIAL", vault)
+        self.assertIn('KEY_ALIAS = "vc_port_volume_key_v3"', vault)
+        self.assertIn('"vc_port_volume_key_v3"', read(KT + "Hardening.kt"))
+        self.assertIn("Hardening.forgetDeviceUnlock(", read(KT + "ToolsPane.kt"))
+        store = read("ports/ios/VCPort/BiometricStore.swift")
+        self.assertIn(".biometryCurrentSet", store)
+        self.assertNotIn(".userPresence,", store)
+        tools = read("ports/ios/VCPort/ContentView+Tools.swift")
+        wipe = tools.split('Button("Wipe cached passwords")', 1)[1].split("}", 1)[0]
+        self.assertIn("BiometricStore.deleteAll()", wipe)
+        self.assertIn("BiometricStore.deleteAll()", read("ports/ios/VCPort/ContentView.swift"))
+
 if __name__ == "__main__":
     unittest.main()
 

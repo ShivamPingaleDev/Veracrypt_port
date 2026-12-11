@@ -431,6 +431,12 @@ fun MainActivity.testingReceiveFile(file: File) {
         }
     }
     done.await(10, TimeUnit.SECONDS)
+    // #15: the copy runs off the main thread now; wait for it to land.
+    val deadline = System.currentTimeMillis() + 30_000
+    while (incomingBusy.get() && System.currentTimeMillis() < deadline) Thread.sleep(50)
+    val idle = CountDownLatch(1)
+    runOnUiThread { idle.countDown() }
+    idle.await(5, TimeUnit.SECONDS)
 }
 
 /** #55: the same calls the Mounted tab's Rename, Delete, and Wipe free space make. */

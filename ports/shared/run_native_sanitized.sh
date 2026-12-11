@@ -7,8 +7,11 @@
 #   ports/shared/run_native_sanitized.sh vc_volume_test   # one test only
 #
 # Tests: vc_crypto_safety_test, vc_volume_test, vc_lifecycle_test,
-# vc_otg_usb_test, vc_header_commit_test, vc_fs_faults_test (CMake), the wrap test, and the crypto-safety script
-# (which also compiles android_jni.cpp against the host JNI shim).
+# vc_otg_usb_test, vc_header_commit_test, vc_fs_faults_test, vc_security_test,
+# vc_hostile_meta_test
+# (CMake), the wrap test, the crypto-safety script (which also compiles
+# android_jni.cpp against the host JNI shim), and the oracle cross-check
+# (run_oracle_test.sh, needs python3 cryptography>=44).
 #
 # -fno-sanitize=alignment: upstream VeraCrypt src/ (VolumeHeader.cpp,
 # EncryptionTest.cpp) reads and writes uint64 at unaligned offsets. That is
@@ -42,7 +45,7 @@ export UBSAN_OPTIONS="${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1}"
 export VC_ASAN=1
 export VC_LEAK_DIR="${VC_LEAK_DIR:-$WORK/logs}"
 
-CMAKE_TESTS="vc_crypto_safety_test vc_volume_test vc_lifecycle_test vc_otg_usb_test vc_header_commit_test vc_fs_faults_test"
+CMAKE_TESTS="vc_crypto_safety_test vc_volume_test vc_lifecycle_test vc_otg_usb_test vc_header_commit_test vc_fs_faults_test vc_security_test vc_hostile_meta_test"
 ONLY="${1:-}"
 
 cmake -S "$SHARED" -B "$WORK/cmake" -DVC_SRC="$SRC" \
@@ -89,6 +92,19 @@ if [ -z "$ONLY" ] || [ "$ONLY" = "crypto_safety_script" ]; then
 		echo "::endgroup::"
 		echo "FAIL  crypto_safety_script"
 		failed="$failed crypto_safety_script"
+	fi
+fi
+
+if [ -z "$ONLY" ] || [ "$ONLY" = "oracle" ]; then
+	cmake --build "$WORK/cmake" --target vc_oracle_peer -j "$JOBS"
+	echo "::group::oracle"
+	if VC_PEER="$WORK/cmake/vc_oracle_peer" "$SHARED/run_oracle_test.sh"; then
+		echo "::endgroup::"
+		echo "PASS  oracle"
+	else
+		echo "::endgroup::"
+		echo "FAIL  oracle"
+		failed="$failed oracle"
 	fi
 fi
 

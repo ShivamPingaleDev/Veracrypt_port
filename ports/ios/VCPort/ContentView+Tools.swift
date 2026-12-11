@@ -62,6 +62,8 @@ extension ContentView {
                 }
                 .portTag("tools_pim_estimate")
                 Button("Wipe cached passwords") {
+                    // #48: stored biometric factors go too, as on panic.
+                    BiometricStore.deleteAll()
                     closeOpenVolumes("Wipe cached passwords complete. Volume closed.")
                 }
             }

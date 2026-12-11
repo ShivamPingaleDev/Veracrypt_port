@@ -182,17 +182,21 @@ internal fun MainActivity.CreateVolumePane(
                 .fillMaxWidth()
                 .testTag("create_full_format")
                 .toggleable(
-                    value = createFullFormat,
-                    enabled = !busy,
+                    // #43: a nested volume is never quick-formatted.
+                    value = createFullFormat || createHidden,
+                    enabled = !busy && !createHidden,
                     role = Role.Checkbox,
                     onValueChange = { createFullFormat = it }
                 )
         ) {
-            Checkbox(createFullFormat, onCheckedChange = null, enabled = !busy)
+            Checkbox(createFullFormat || createHidden, onCheckedChange = null, enabled = !busy && !createHidden)
             Text("Full format (slow)")
         }
         VcHint(
-            "Quick format is default. Full format fills the volume with random encrypted data before the filesystem — better plausible deniability (especially with a nested volume), but much slower on large sizes."
+            if (createHidden)
+                "A nested volume always uses full format: quick format would leave a zero gap that shows where the nested volume is."
+            else
+                "Quick format is default. Full format fills the volume with random encrypted data before the filesystem — better plausible deniability (especially with a nested volume), but much slower on large sizes."
         )
         OutlinedTextField(
             createFileName,
@@ -539,7 +543,7 @@ internal fun MainActivity.CreateVolumePane(
                     hiddenKeyfileUris = hiddenKeyfileUris,
                     fileName = createFileName,
                     filesystem = createFilesystem,
-                    fullFormat = createFullFormat,
+                    fullFormat = createFullFormat || createHidden,
                     entropyPercent = entropyPercent,
                     basketUris = basketUris,
                     onStatus = { status = it },

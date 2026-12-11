@@ -65,9 +65,16 @@ extension ContentView {
                 Text("exFAT if a file is over 4 GiB.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Toggle("Full format (slow)", isOn: $createFullFormat)
+                // #43: a nested volume is never quick-formatted.
+                Toggle("Full format (slow)", isOn: Binding(
+                    get: { createFullFormat || createHidden },
+                    set: { createFullFormat = $0 }
+                ))
+                    .disabled(createHidden)
                     .portTag("create_full_format")
-                Text("Quick format is default. Full format fills the volume with random encrypted data before the filesystem — better plausible deniability (especially with a nested volume), but much slower on large sizes.")
+                Text(createHidden
+                    ? "A nested volume always uses full format: quick format would leave a zero gap that shows where the nested volume is."
+                    : "Quick format is default. Full format fills the volume with random encrypted data before the filesystem — better plausible deniability (especially with a nested volume), but much slower on large sizes.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 TextField("File name (any extension)", text: $createFileName)
