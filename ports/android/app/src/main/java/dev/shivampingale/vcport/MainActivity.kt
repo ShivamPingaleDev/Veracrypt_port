@@ -2377,13 +2377,13 @@ class MainActivity : AppCompatActivity() {
                 val rc = NativeBridge.createVolume(
                     dest.absolutePath,
                     password,
-                    pimText.toIntOrNull() ?: 0,
+                    Pim.value(pimText),
                     bytes,
                     cipher,
                     kdf,
                     temps.map { it.absolutePath }.toTypedArray(),
                     if (hidden) hiddenPassword else "",
-                    hiddenPimText.toIntOrNull() ?: 0,
+                    Pim.value(hiddenPimText),
                     if (hidden) nestedBytes else 0L,
                     hiddenTemps.map { it.absolutePath }.toTypedArray(),
                     fs,
@@ -2396,7 +2396,7 @@ class MainActivity : AppCompatActivity() {
                     val handle = NativeBridge.openVolume(
                         dest.absolutePath,
                         password,
-                        pimText.toIntOrNull() ?: 0,
+                        Pim.value(pimText),
                         false,
                         temps.map { it.absolutePath }.toTypedArray(),
                         false,
@@ -2479,7 +2479,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun createErrorMessage(rc: Int): String {
         return when (rc) {
-            -4 -> coded(rc, "Missing path, password, or size.")
+            -4 -> coded(rc, "Missing path, password, or size, or a PIM outside 0 to 2147468.")
             -6 -> coded(rc, "That cipher or KDF is not available in this build.")
             -5 -> coded(rc, "Not enough memory to create the volume.")
             -2 -> coded(rc, "Password or PIM was rejected.")
@@ -2492,7 +2492,7 @@ class MainActivity : AppCompatActivity() {
 
     internal fun headerErrorMessage(rc: Int): String {
         return when (rc) {
-            -4 -> coded(rc, "Need a container path and at least a password or keyfile.")
+            -4 -> coded(rc, "Need a container path and at least a password or keyfile, and a PIM from 0 to 2147468.")
             -2 -> coded(rc, "Wrong password, PIM, or keyfile mix.")
             -1 -> coded(rc, "Could not read or write the container. Close it first if it is open.")
             -3 -> coded(rc, "Not a VeraCrypt-compatible volume, or the header is damaged.")
@@ -2636,9 +2636,9 @@ class MainActivity : AppCompatActivity() {
         }
         val pimUsed = unlockPimText(password, pimText)
         val nextPim = if (newPassword.isEmpty() && (newPimText.isBlank() || newPimText == "0")) {
-            pimUsed.toIntOrNull() ?: 0
+            Pim.value(pimUsed)
         } else {
-            newPimText.toIntOrNull() ?: 0
+            Pim.value(newPimText)
         }
         withHeaderTarget(path, onHandle, onEntries, onStatus) { resolved, sourceUri, key ->
         beginWork("Rewriting volume header…")
@@ -2674,7 +2674,7 @@ class MainActivity : AppCompatActivity() {
                 val rc = NativeBridge.changeHeader(
                     resolved,
                     text,
-                    pimUsed.toIntOrNull() ?: 0,
+                    Pim.value(pimUsed),
                     temps.map { it.absolutePath }.toTypedArray(),
                     useBackupHeader,
                     newPassword,
@@ -2855,7 +2855,7 @@ class MainActivity : AppCompatActivity() {
                     resolved,
                     dest.absolutePath,
                     text,
-                    pimUsed.toIntOrNull() ?: 0,
+                    Pim.value(pimUsed),
                     temps.map { it.absolutePath }.toTypedArray()
                 )
                 runOnUiThread {
@@ -2926,7 +2926,7 @@ class MainActivity : AppCompatActivity() {
                     resolved,
                     backup.absolutePath,
                     text,
-                    pimUsed.toIntOrNull() ?: 0,
+                    Pim.value(pimUsed),
                     temps.map { it.absolutePath }.toTypedArray()
                 )
                 backup.delete()
@@ -3233,13 +3233,13 @@ class MainActivity : AppCompatActivity() {
                 val result = NativeBridge.openVolume(
                     resolved,
                     text,
-                    if (trueCryptMode) 0 else (pimText.toIntOrNull() ?: 0),
+                    if (trueCryptMode) 0 else Pim.value(pimText),
                     useBackupHeader,
                     temps.map { it.absolutePath }.toTypedArray(),
                     readOnly,
                     protectHidden,
                     if (protectHidden) hiddenPassword else "",
-                    if (protectHidden) (hiddenPimText.toIntOrNull() ?: 0) else 0
+                    if (protectHidden) Pim.value(hiddenPimText) else 0
                 )
                 if (!NativeBridge.isOpen(result)) {
                     runOnUiThread {
@@ -3579,7 +3579,7 @@ class MainActivity : AppCompatActivity() {
             -7 -> coded(rc, "VeraCrypt self-test failed. This build will not open a volume.")
             -1 -> coded(rc, "Could not read the container file.")
             -3 -> coded(rc, "Not a VeraCrypt-compatible volume, or the header is damaged.")
-            -4 -> coded(rc, "Missing path or password argument.")
+            -4 -> coded(rc, "Missing path or password, or a PIM outside 0 to 2147468.")
             -5 -> coded(rc, "Not enough memory to open the volume.")
             else -> "Open failed (code $code)."
         }
@@ -4181,7 +4181,7 @@ class MainActivity : AppCompatActivity() {
                     resolved,
                     "",
                     text,
-                    pimUsed.toIntOrNull() ?: 0,
+                    Pim.value(pimUsed),
                     temps.map { it.absolutePath }.toTypedArray()
                 )
                 val commit = commitHeaderToSource(rc, resolved, sourceUri)

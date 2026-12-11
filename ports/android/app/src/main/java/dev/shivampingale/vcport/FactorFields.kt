@@ -50,6 +50,8 @@ fun PimField(
     tag: String,
     enabled: Boolean,
 ) {
+    // A PIM out of range is refused by the native layer (#59); say why here.
+    val bad = !Pim.isValid(value)
     OutlinedTextField(
         value,
         onValueChange,
@@ -57,6 +59,8 @@ fun PimField(
         modifier = Modifier.fillMaxWidth().testTag(tag),
         enabled = enabled,
         singleLine = true,
+        isError = bad,
+        supportingText = if (bad) ({ Text(Pim.RANGE_MESSAGE) }) else null,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
     )
 }

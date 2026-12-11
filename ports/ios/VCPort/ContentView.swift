@@ -753,12 +753,12 @@ struct ContentView: View {
         let dest = FileManager.default.temporaryDirectory.appendingPathComponent(Self.sanitizeDisguiseName(createFileName))
         beginWork("Creating \(SizeUnit.formatBytes(sizeBytes)) \(createCipher) / \(createKdf) volume…")
         let password = createPassword
-        let pim = Int32(createPim) ?? 0
+        let pim = Pim.value(createPim)
         let cipher = createCipher
         let kdf = createKdf
         let keys = keyfileURLs.map(\.path)
         let hiddenPw = createHidden ? createHiddenPassword : ""
-        let hiddenPimVal = Int32(createHiddenPim) ?? 0
+        let hiddenPimVal = Pim.value(createHiddenPim)
         let nested = createHidden
         let basket = basketURLs
         let hashes = basketHashes
@@ -933,11 +933,11 @@ struct ContentView: View {
         let readOnly = readOnlyOpen
         let tcMode = trueCryptMode
         let pimText = pim
-        let pimValue = Int32(pimText) ?? 0
+        let pimValue = Pim.value(pimText)
         let keys = keyfileURLs
         let protect = protectHidden
         let hiddenPw = hiddenProtectPassword
-        let hiddenPimValue = Int32(hiddenProtectPim) ?? 0
+        let hiddenPimValue = Pim.value(hiddenProtectPim)
         DispatchQueue.global(qos: .userInitiated).async {
             let keyfilePaths = keys.map(\.path)
             var error: Int32 = 0
@@ -2167,7 +2167,7 @@ struct ContentView: View {
         case -7: return coded(code, "VeraCrypt self-test failed. This build will not create a volume.")
         case -6: return coded(code, "That cipher or KDF is not available in this build.")
         case -5: return coded(code, "Not enough memory to create the volume.")
-        case -4: return coded(code, "Missing path, password, or size.")
+        case -4: return coded(code, "Missing path, password, or size, or a PIM outside 0 to 2147468.")
         case -3: return coded(code, "The volume could not be formatted.")
         case -2: return coded(code, "Password or PIM was rejected.")
         case -1: return coded(code, "Could not write the container file.")
@@ -2182,7 +2182,7 @@ struct ContentView: View {
         case -7: return coded(code, "VeraCrypt self-test failed. This build will not open a volume.")
         case -1: return coded(code, "Could not read the container file.")
         case -3: return coded(code, "Not a VeraCrypt-compatible volume, or the header is damaged.")
-        case -4: return coded(code, "Missing path or password argument.")
+        case -4: return coded(code, "Missing path or password, or a PIM outside 0 to 2147468.")
         case -5: return coded(code, "Not enough memory to open the volume.")
         default: return "Open failed (code \(code))."
         }
@@ -2233,7 +2233,7 @@ struct ContentView: View {
 
     func headerErrorMessage(_ rc: Int32) -> String {
         switch rc {
-        case -4: return coded(rc, "Need a container path and at least a password or keyfile.")
+        case -4: return coded(rc, "Need a container path and at least a password or keyfile, and a PIM from 0 to 2147468.")
         case -2: return coded(rc, "Wrong password, PIM, or keyfile mix.")
         case -1: return coded(rc, "Could not read or write the container. Close it first if it is open.")
         case -3: return coded(rc, "Not a VeraCrypt-compatible volume, or the header is damaged.")
@@ -2365,9 +2365,9 @@ struct ContentView: View {
         let pimUsed = unlock.pim
         let nextPim: Int32 = {
             if newPassword.isEmpty && (newPim.isEmpty || newPim == "0") {
-                return Int32(pimUsed) ?? 0
+                return Pim.value(pimUsed)
             }
-            return Int32(newPim) ?? 0
+            return Pim.value(newPim)
         }()
         let sessionKeys = unlock.keyfiles
         let sessionKeyURLs = keyfileURLs
@@ -2386,7 +2386,7 @@ struct ContentView: View {
                 let rc = VcMobileBridge.changeHeader(
                     path: cache.path,
                     password: text,
-                    pim: Int32(pimUsed) ?? 0,
+                    pim: Pim.value(pimUsed),
                     keyfiles: unlockKeys,
                     backup: backup,
                     newPassword: newPassword,
@@ -2513,7 +2513,7 @@ struct ContentView: View {
                 volumePath: cache.path,
                 backupPath: dest.path,
                 password: unlock.password,
-                pim: Int32(unlock.pim) ?? 0,
+                pim: Pim.value(unlock.pim),
                 keyfiles: unlock.keyfiles
             )
             unlock.temps.forEach { try? FileManager.default.removeItem(at: $0) }
@@ -2549,7 +2549,7 @@ struct ContentView: View {
                     volumePath: cache.path,
                     backupPath: backupPath,
                     password: unlock.password,
-                    pim: Int32(unlock.pim) ?? 0,
+                    pim: Pim.value(unlock.pim),
                     keyfiles: unlock.keyfiles
                 )
                 unlock.temps.forEach { try? FileManager.default.removeItem(at: $0) }

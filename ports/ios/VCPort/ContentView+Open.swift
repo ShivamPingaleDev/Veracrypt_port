@@ -60,6 +60,7 @@ extension ContentView {
                     TextField("PIM (0 = default)", text: $pim)
                         .keyboardType(.numberPad)
                         .portTag("volume_pim")
+                    pimRangeNote(pim)
                 }
                 keyfileRows
                 Text("Mount options")

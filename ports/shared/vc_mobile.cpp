@@ -45,6 +45,7 @@
 static int ensure_official_self_test (void);
 
 #include <algorithm>
+#include <new>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -378,6 +379,18 @@ static bool volume_geometry_ok (const shared_ptr <Volume> &volume)
 		volume->GetSize (), (uint32) volume->GetSectorSize ());
 }
 
+/* PIM range (#59). Desktop VeraCrypt caps the PIM at MAX_PIM_VALUE so that
+ * 15000 + PIM * 1000, the HMAC iteration count upstream computes in a signed
+ * 32-bit int, cannot wrap. A wrapped positive count passed validation and
+ * PBKDF2 ran far fewer rounds than the PIM promised. 0 = the default. A
+ * negative PIM is what the apps send for a field they could not read, so it
+ * is refused rather than turned into the default. */
+static const int VC_MAX_PIM = 2147468; /* src/Common/Password.h MAX_PIM_VALUE */
+static bool pim_ok (int pim)
+{
+	return pim >= 0 && pim <= VC_MAX_PIM;
+}
+
 static shared_ptr <KeyfileList> MakeKeyfilesFrom (const char *const *keyfiles, size_t count)
 {
 	if (!keyfiles || count == 0)
@@ -403,7 +416,8 @@ VcVolume *vc_open (const VcOpenOptions *options, int *error)
 {
 	if (error)
 		*error = VC_OK;
-	if (!options || !options->path)
+	if (!options || !options->path || !pim_ok (options->pim)
+		|| (options->protect_hidden && !pim_ok (options->hidden_pim)))
 	{
 		if (error)
 			*error = VC_ERR_ARGUMENT;
@@ -801,6 +815,20 @@ static int fat_load_geom (VcVolume *volume, FatGeom *g)
 
 	if (g->bytes_per_sector == 0 || g->sectors_per_cluster == 0 || g->fats == 0)
 		return VC_ERR_FORMAT;
+	/* Geometry against the decrypted volume (#18). A crafted boot sector
+	 * could ask for huge clusters, a FAT or root past the end, or a data
+	 * area that starts outside the volume, and every later scan and
+	 * allocation was sized from those values. */
+	{
+		const uint32_t bps = g->bytes_per_sector;
+		const uint32_t spc = g->sectors_per_cluster;
+		if ((bps != 512 && bps != 1024 && bps != 2048 && bps != 4096) || (spc & (spc - 1)) != 0)
+			return VC_ERR_FORMAT;
+		if ((uint64_t) bps * spc > 65536u || g->reserved == 0 || g->fats > 4 || g->fat_size_sectors == 0)
+			return VC_ERR_FORMAT;
+		if (g->fat32 ? (g->root_cluster < 2 || g->root_cluster > 0x0FFFFFF6u) : g->root_entries == 0)
+			return VC_ERR_FORMAT;
+	}
 
 	g->cluster_size = g->bytes_per_sector * g->sectors_per_cluster;
 	g->fat_offset = (uint64_t) g->reserved * g->bytes_per_sector;
@@ -830,6 +858,18 @@ static int fat_load_geom (VcVolume *volume, FatGeom *g)
 	/* MS FAT: CountOfClusters < 4085 is FAT12, not the OEM "FAT16" string. */
 	if (!g->fat32 && clusters < 4085u)
 		g->fat12 = 1;
+	/* Reserved area, FATs, root folder and at least one cluster inside the
+	 * volume; the FAT long enough to hold the root cluster's entry. */
+	const uint64_t vsize = vc_size (volume);
+	if (g->data_offset >= vsize || g->cluster_size > vsize - g->data_offset)
+		return VC_ERR_FORMAT;
+	if (g->fat32)
+	{
+		const uint64_t fatEntries = (uint64_t) g->fat_size_sectors * g->bytes_per_sector / 4;
+		const uint64_t heapClusters = (vsize - g->data_offset) / g->cluster_size;
+		if (g->root_cluster >= fatEntries || g->root_cluster > heapClusters + 1)
+			return VC_ERR_FORMAT;
+	}
 	return VC_OK;
 }
 
@@ -915,9 +955,6 @@ static int fat_step (VcVolume *volume, const FatGeom *g, uint32_t maxc, uint32_t
 	return VC_OK;
 }
 
-/* FAT32 max file is 4 GiB-1. 512-byte clusters need ~8M hops; 16M is headroom. */
-enum { VC_FAT_MAX_HOPS = 1 << 24 };
-
 static int file_size64 (FILE *f, uint64_t *out)
 {
 	if (!f || !out)
@@ -949,6 +986,7 @@ static int fat_read_chain (VcVolume *volume, const FatGeom *g, uint32_t start, v
 	const uint32_t maxc = fat_max_cluster (volume, g);
 	if (start < 2 || start > maxc)
 		return VC_ERR_DAMAGED;
+	std::vector<uint32_t> list;
 	uint32_t cluster = start;
 	for (uint32_t hops = 0;; ++hops)
 	{
@@ -959,16 +997,24 @@ static int fat_read_chain (VcVolume *volume, const FatGeom *g, uint32_t start, v
 		out.resize (at + g->cluster_size);
 		if (vc_read (volume, offset, &out[at], g->cluster_size) != VC_OK)
 			return VC_ERR_IO;
-		if (chain)
-			chain->push_back (cluster);
+		list.push_back (cluster);
 		uint32_t next = 0;
 		int rc = fat_step (volume, g, maxc, cluster, &next);
 		if (rc != VC_OK)
 			return rc;
 		if (fat_is_eof (g, next))
-			return VC_OK;
+			break;
 		cluster = next;
 	}
+	/* A chain that names one cluster twice loops (#18): it would be read,
+	 * and later written, as two different parts of the folder. */
+	std::vector<uint32_t> sorted (list);
+	std::sort (sorted.begin (), sorted.end ());
+	if (std::adjacent_find (sorted.begin (), sorted.end ()) != sorted.end ())
+		return VC_ERR_DAMAGED;
+	if (chain)
+		*chain = list;
+	return VC_OK;
 }
 
 static int fat_load_root (VcVolume *volume, const FatGeom *g, vc_bytes &dir)
@@ -1001,12 +1047,34 @@ static void lfn_piece (const uint8_t *e, uint16_t *out13)
  * where `at` is the short entry's byte offset and `from` the first long-name
  * slot that belongs to it (== at without one). Return false to stop. Dot
  * entries and volume labels are not visited. */
+static uint8_t fat_lfn_checksum (const uint8_t *short11);
+
+/* Visit every live entry of a directory buffer: visit (entry, from, at)
+ * where `at` is the short entry's byte offset and `from` the first long-name
+ * slot that belongs to it (== at without one). Return false to stop. Dot
+ * entries and volume labels are not visited.
+ *
+ * A long name belongs to the short entry only when its slots run N..1 in
+ * order, the first has the 0x40 "last" flag, and every slot carries the
+ * checksum of that short entry's 8.3 name (#52). Otherwise the slots are
+ * orphans (a damaged folder, or a tool that does not know long names
+ * renamed the file) and the entry is shown under its 8.3 name, as the
+ * FAT spec and desktop systems do. */
 template <class F>
 static void fat_walk_dir (const uint8_t *dir, size_t bytes, F visit)
 {
 	uint16_t lfn[260];
 	memset (lfn, 0, sizeof (lfn));
 	size_t lfnStart = (size_t) -1;
+	int lfnNext = 0;      /* sequence number the next slot must carry, 0 = none expected */
+	uint8_t lfnSum = 0;
+	bool lfnOk = false;
+	auto drop = [&] () {
+		memset (lfn, 0, sizeof (lfn));
+		lfnStart = (size_t) -1;
+		lfnNext = 0;
+		lfnOk = false;
+	};
 	VcDirEntry e;
 	for (size_t i = 0; i + 32 <= bytes; i += 32)
 	{
@@ -1015,8 +1083,7 @@ static void fat_walk_dir (const uint8_t *dir, size_t bytes, F visit)
 			break;
 		if (first == 0xE5)
 		{
-			memset (lfn, 0, sizeof (lfn));
-			lfnStart = (size_t) -1;
+			drop ();
 			continue;
 		}
 
@@ -1026,14 +1093,24 @@ static void fat_walk_dir (const uint8_t *dir, size_t bytes, F visit)
 			int seq = first & 0x3F;
 			if (seq == 0 || seq > 20)
 			{
-				memset (lfn, 0, sizeof (lfn));
-				lfnStart = (size_t) -1;
+				drop ();
 				continue;
 			}
-			if (lfnStart == (size_t) -1)
-				lfnStart = i;
 			if (first & 0x40)
-				memset (lfn, 0, sizeof (lfn));
+			{
+				/* Start of a run (the highest piece comes first on disk). */
+				drop ();
+				lfnStart = i;
+				lfnSum = dir[i + 13];
+				lfnOk = true;
+			}
+			else if (!lfnOk || seq != lfnNext || dir[i + 13] != lfnSum)
+			{
+				/* Out of order, or another name's slot: the run is broken. */
+				drop ();
+				continue;
+			}
+			lfnNext = seq - 1;
 			uint16_t piece[13];
 			lfn_piece (&dir[i], piece);
 			memcpy (lfn + (seq - 1) * 13, piece, sizeof (piece));
@@ -1041,10 +1118,12 @@ static void fat_walk_dir (const uint8_t *dir, size_t bytes, F visit)
 		}
 		if ((attr & 0x08) || dir[i] == '.')
 		{
-			memset (lfn, 0, sizeof (lfn));
-			lfnStart = (size_t) -1;
+			drop ();
 			continue;
 		}
+
+		if (lfnStart != (size_t) -1 && (!lfnOk || lfnNext != 0 || lfnSum != fat_lfn_checksum (&dir[i])))
+			drop (); /* incomplete run, or the checksum names another 8.3 entry */
 
 		memset (&e, 0, sizeof (e));
 		if (lfn[0])
@@ -1076,8 +1155,7 @@ static void fat_walk_dir (const uint8_t *dir, size_t bytes, F visit)
 		e.dos_time = u16le (&dir[i + 22]);
 		e.dos_date = u16le (&dir[i + 24]);
 		const size_t from = lfnStart == (size_t) -1 ? i : lfnStart;
-		memset (lfn, 0, sizeof (lfn));
-		lfnStart = (size_t) -1;
+		drop ();
 		if (!visit (e, from, i))
 			break;
 	}
@@ -1253,7 +1331,7 @@ int vc_list_dir (VcVolume *volume, const char *path, VcDirEntry *entries, int ma
 	return vc_list_dir_from (volume, path, entries, max_entries, 0);
 }
 
-int vc_list_dir_from (VcVolume *volume, const char *path, VcDirEntry *entries, int max_entries, int skip)
+static int vc_list_dir_from_unguarded (VcVolume *volume, const char *path, VcDirEntry *entries, int max_entries, int skip)
 {
 	VC_ENTER_RC (volume);
 	if (!volume || !entries || max_entries <= 0 || skip < 0)
@@ -1310,12 +1388,21 @@ static int fat_copy_file (VcVolume *volume, const VcDirEntry *entry, void *buffe
 	if (entry->first_cluster < 2)
 		return VC_ERR_FORMAT;
 
+	/* Every link checked and every cluster visited once (#18): a link out
+	 * of range, to a free cluster, or back into the chain is damage, not
+	 * more file. It used to follow any link and stop only on a hop count. */
+	const uint32_t maxc = fat_max_cluster (volume, &geom);
+	if (entry->first_cluster > maxc)
+		return VC_ERR_DAMAGED;
+	std::vector<bool> visited ((size_t) maxc + 1, false);
 	uint32_t cluster = entry->first_cluster;
 	size_t written = 0;
-	int hops = 0;
 	vc_bytes chunk (geom.cluster_size);
-	while (remaining && cluster >= 2 && !fat_is_eof (&geom, cluster) && hops++ < VC_FAT_MAX_HOPS)
+	while (remaining)
 	{
+		if (visited[cluster])
+			return VC_ERR_DAMAGED;
+		visited[cluster] = true;
 		if (vc_cancel_requested (volume))
 			return VC_ERR_CANCELLED;
 		uint64_t offset = geom.data_offset + (uint64_t) (cluster - 2) * geom.cluster_size;
@@ -1342,14 +1429,22 @@ static int fat_copy_file (VcVolume *volume, const VcDirEntry *entry, void *buffe
 		remaining -= n;
 		if (entry->size)
 			vc_progress_tick ((int) (((entry->size - remaining) * 100ull) / entry->size), "Reading file");
-		cluster = fat_next (volume, &geom, cluster);
+		if (remaining == 0)
+			break;
+		uint32_t next = 0;
+		int src = fat_step (volume, &geom, maxc, cluster, &next);
+		if (src != VC_OK)
+			return src;
+		if (fat_is_eof (&geom, next))
+			return VC_ERR_DAMAGED; /* the chain ends before the file does */
+		cluster = next;
 	}
 	if (out_size && !dest)
 		*out_size = written;
 	return remaining ? VC_ERR_IO : VC_OK;
 }
 
-int vc_read_file (VcVolume *volume, const char *path, void *buffer, size_t buffer_size, size_t *out_size)
+static int vc_read_file_unguarded (VcVolume *volume, const char *path, void *buffer, size_t buffer_size, size_t *out_size)
 {
 	if (out_size)
 		*out_size = 0;
@@ -1369,7 +1464,7 @@ int vc_read_file (VcVolume *volume, const char *path, void *buffer, size_t buffe
 	return fat_copy_file (volume, &entry, buffer, buffer_size, out_size, nullptr);
 }
 
-int vc_export_file (VcVolume *volume, const char *path, const char *dest_path)
+static int vc_export_file_unguarded (VcVolume *volume, const char *path, const char *dest_path)
 {
 	VC_ENTER_RC (volume);
 	if (!volume || !path || !dest_path)
@@ -2112,7 +2207,7 @@ static int fat_remove_named (VcVolume *volume, const FatGeom *g, FatDir &d, cons
  * Order (#22 #51 #84): allocate, write the data, flush, then add the name
  * and flush. Any failure before the name frees every allocated cluster; a
  * failed name write frees them only once the old directory is back. */
-int vc_import_file (VcVolume *volume, const char *dest_dir, const char *src_path, const char *dest_name)
+static int vc_import_file_unguarded (VcVolume *volume, const char *dest_dir, const char *src_path, const char *dest_name)
 {
 	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
@@ -2237,7 +2332,7 @@ int vc_import_file (VcVolume *volume, const char *dest_dir, const char *src_path
 	return rc;
 }
 
-int vc_delete_file (VcVolume *volume, const char *path)
+static int vc_delete_file_unguarded (VcVolume *volume, const char *path)
 {
 	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
@@ -2279,7 +2374,7 @@ int vc_delete_file (VcVolume *volume, const char *path)
 /* Order (#51 #84): write the new folder's cluster, mark it used, flush, then
  * add the name. A failure before the name frees the cluster; a failed name
  * write frees it only once the old directory is back. */
-int vc_mkdir (VcVolume *volume, const char *parent_dir, const char *name)
+static int vc_mkdir_unguarded (VcVolume *volume, const char *parent_dir, const char *name)
 {
 	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
@@ -2354,7 +2449,7 @@ int vc_mkdir (VcVolume *volume, const char *parent_dir, const char *name)
 	return rc;
 }
 
-int vc_rmdir (VcVolume *volume, const char *path)
+static int vc_rmdir_unguarded (VcVolume *volume, const char *path)
 {
 	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
@@ -2412,7 +2507,7 @@ int vc_rmdir (VcVolume *volume, const char *path)
  * changes are one write. Otherwise the new name is written and flushed
  * first, then the old one is dropped. The short entry keeps its attributes,
  * times, cluster and size. */
-int vc_rename (VcVolume *volume, const char *path, const char *new_name)
+static int vc_rename_unguarded (VcVolume *volume, const char *path, const char *new_name)
 {
 	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
@@ -2514,7 +2609,7 @@ int vc_rename (VcVolume *volume, const char *path, const char *new_name)
 	return rc;
 }
 
-int vc_wipe_free_space (VcVolume *volume)
+static int vc_wipe_free_space_unguarded (VcVolume *volume)
 {
 	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
@@ -2985,6 +3080,8 @@ int vc_create_volume (const VcCreateOptions *options)
 {
 	if (!options || !options->path || options->size_bytes < 2ull * 1024ull * 1024ull)
 		return VC_ERR_ARGUMENT;
+	if (!pim_ok (options->pim) || (options->hidden_size_bytes > 0 && !pim_ok (options->hidden_pim)))
+		return VC_ERR_ARGUMENT;
 	const char *pw = options->password ? options->password : "";
 	size_t pwLen = options->password_len;
 	if (!pwLen && options->password)
@@ -3327,7 +3424,7 @@ static int ReEncryptOpened (shared_ptr <Volume> volume, const VolumePassword &pa
 
 int vc_change_header (const VcChangeHeaderOptions *options)
 {
-	if (!options || !options->path)
+	if (!options || !options->path || !pim_ok (options->pim) || !pim_ok (options->new_pim))
 		return VC_ERR_ARGUMENT;
 	const char *pw = options->password ? options->password : "";
 	size_t pwLen = options->password_len;
@@ -3389,7 +3486,7 @@ int vc_backup_headers (const char *volume_path, const char *backup_path,
 	const char *password, size_t password_len, int pim,
 	const char *const *keyfiles, size_t keyfile_count)
 {
-	if (!volume_path || !backup_path)
+	if (!volume_path || !backup_path || !pim_ok (pim))
 		return VC_ERR_ARGUMENT;
 	if (!password_len && password)
 		password_len = strlen (password);
@@ -3465,7 +3562,7 @@ int vc_restore_headers (const char *volume_path, const char *backup_path,
 	const char *password, size_t password_len, int pim,
 	const char *const *keyfiles, size_t keyfile_count)
 {
-	if (!volume_path)
+	if (!volume_path || !pim_ok (pim))
 		return VC_ERR_ARGUMENT;
 	if (!password_len && password)
 		password_len = strlen (password);
@@ -3769,4 +3866,71 @@ static int ensure_official_self_test (void)
 		g_self_test_rc = vc_auto_test ();
 	});
 	return g_self_test_rc;
+}
+
+/* Filesystem calls on a decrypted volume parse data the volume's author
+ * controls. Whatever a malformed folder or chain still makes the C++ code
+ * throw (std::bad_alloc first of all) stops at the C boundary as an error
+ * code instead of unwinding into JNI or Swift, which would end the
+ * process with the decrypted volume open (#18). */
+template <class F>
+static int vc_fs_guard (F f)
+{
+	try
+	{
+		return f ();
+	}
+	catch (std::bad_alloc &)
+	{
+		return VC_ERR_MEMORY;
+	}
+	catch (...)
+	{
+		return VC_ERR_IO;
+	}
+}
+
+int vc_list_dir_from (VcVolume *volume, const char *path, VcDirEntry *entries, int max_entries, int skip)
+{
+	return vc_fs_guard ([&] () { return vc_list_dir_from_unguarded (volume, path, entries, max_entries, skip); });
+}
+
+int vc_read_file (VcVolume *volume, const char *path, void *buffer, size_t buffer_size, size_t *out_size)
+{
+	return vc_fs_guard ([&] () { return vc_read_file_unguarded (volume, path, buffer, buffer_size, out_size); });
+}
+
+int vc_export_file (VcVolume *volume, const char *path, const char *dest_path)
+{
+	return vc_fs_guard ([&] () { return vc_export_file_unguarded (volume, path, dest_path); });
+}
+
+int vc_import_file (VcVolume *volume, const char *dest_dir, const char *src_path, const char *dest_name)
+{
+	return vc_fs_guard ([&] () { return vc_import_file_unguarded (volume, dest_dir, src_path, dest_name); });
+}
+
+int vc_delete_file (VcVolume *volume, const char *path)
+{
+	return vc_fs_guard ([&] () { return vc_delete_file_unguarded (volume, path); });
+}
+
+int vc_mkdir (VcVolume *volume, const char *parent_dir, const char *name)
+{
+	return vc_fs_guard ([&] () { return vc_mkdir_unguarded (volume, parent_dir, name); });
+}
+
+int vc_rmdir (VcVolume *volume, const char *path)
+{
+	return vc_fs_guard ([&] () { return vc_rmdir_unguarded (volume, path); });
+}
+
+int vc_rename (VcVolume *volume, const char *path, const char *new_name)
+{
+	return vc_fs_guard ([&] () { return vc_rename_unguarded (volume, path, new_name); });
+}
+
+int vc_wipe_free_space (VcVolume *volume)
+{
+	return vc_fs_guard ([&] () { return vc_wipe_free_space_unguarded (volume); });
 }

@@ -40,5 +40,17 @@ extension ContentView {
         TextField(pimPrompt, text: pim)
             .keyboardType(.numberPad)
             .portTag(pimTag)
+        pimRangeNote(pim.wrappedValue)
+    }
+
+    /// A PIM out of range is refused by the native layer (#59); say why here.
+    @ViewBuilder
+    func pimRangeNote(_ text: String) -> some View {
+        if !Pim.isValid(text) {
+            Text(Pim.rangeMessage)
+                .font(.caption)
+                .foregroundColor(.red)
+                .portTag("pim_range_error")
+        }
     }
 }
