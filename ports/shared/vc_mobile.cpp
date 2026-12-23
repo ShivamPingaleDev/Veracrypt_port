@@ -49,6 +49,7 @@ static int ensure_official_self_test (void);
 #include <atomic>
 #include <chrono>
 #include <mutex>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -3312,6 +3313,22 @@ extern "C" void vc_testing_set_header_fault (int fault)
 {
 	g_headerFault.store (fault);
 }
+static std::atomic <int> g_headerDie (-1);
+static std::atomic <int> g_headerDieStep (0);
+extern "C" void vc_testing_die_in_header_write (int point)
+{
+	g_headerDieStep.store (0);
+	g_headerDie.store (point);
+}
+static void HeaderDieStep (const File *file, const ConstBufferPtr *bytes)
+{
+	const int at = g_headerDieStep.fetch_add (1);
+	if (g_headerDie.load () != at)
+		return;
+	if (file)
+		file->Write (ConstBufferPtr (bytes->Get (), 256));
+	raise (SIGKILL);
+}
 static bool HeaderFault (int which)
 {
 	int expected = which;
@@ -3319,6 +3336,7 @@ static bool HeaderFault (int which)
 }
 #else
 static inline bool HeaderFault (int) { return false; }
+static inline void HeaderDieStep (const File *, const ConstBufferPtr *) {}
 #endif
 
 static void SeekHeaderSlot (const File &file, int offset)
@@ -3333,7 +3351,9 @@ static bool WriteHeaderSlot (const File &file, int offset, const ConstBufferPtr 
 {
 	try
 	{
+		HeaderDieStep (nullptr, nullptr);
 		SeekHeaderSlot (file, offset);
+		HeaderDieStep (&file, &bytes);
 		file.Write (bytes);
 		file.Flush ();
 		return true;
@@ -3408,7 +3428,10 @@ static int CommitHeaders (const File &file, int primaryOffset, const ConstBuffer
 			&& !HeaderFault (VC_FAULT_READBACK);
 	}
 	if (ok)
+	{
+		HeaderDieStep (nullptr, nullptr);
 		return VC_OK;
+	}
 
 	/* Roll back: primary first (it decides which password opens the
 	 * volume), then the backup slot. Best effort; the caller still gets an

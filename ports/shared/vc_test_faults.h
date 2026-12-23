@@ -36,6 +36,11 @@ enum
 
 #ifdef VC_TEST_FAULTS
 void vc_testing_set_header_fault (int fault);
+/* Kill this process (SIGKILL) inside a header change. The change writes the
+ * backup slot (0), then the primary slot (1). point = 2 * slot dies before
+ * that write, 2 * slot + 1 dies after its first 256 bytes, 4 dies after both
+ * are written. Negative turns it off. */
+void vc_testing_die_in_header_write (int point);
 /* Let `after` more calls of `kind` succeed, then fail the next one. With
  * sticky set, every later call of that kind fails too (a crash: nothing
  * after that point reaches the disk). after < 0 turns the fault off. */
