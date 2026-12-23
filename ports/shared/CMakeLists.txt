@@ -164,6 +164,9 @@ if(ANDROID)
 	target_compile_options(vc_mobile PRIVATE -ffunction-sections -fdata-sections)
 	target_compile_options(vcport PRIVATE -ffunction-sections -fdata-sections)
 	target_link_options(vcport PRIVATE -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,--gc-sections)
+	# 16 KB page phones: NDK r27 and older still link for 4 KB pages, which
+	# makes Android warn on launch or refuse to load the library.
+	target_link_options(vcport PRIVATE -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384)
 	if(ANDROID_ABI MATCHES "arm")
 		target_compile_definitions(vcport PRIVATE _FORTIFY_SOURCE=2)
 	endif()

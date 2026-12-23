@@ -344,3 +344,11 @@ class WrongEntryContracts(unittest.TestCase):
         ios = read("ports/ios/VCPort/ContentView.swift")
         nav = ios.split("func navigate(to target: String) {", 1)[1].split("\n    }\n", 1)[0]
         self.assertLess(nav.index(".failure"), nav.index("dirPath = target"))
+
+
+class PageSizeContracts(unittest.TestCase):
+    """Android warns on every launch when a library is linked for 4 KB pages."""
+
+    def test_android_library_links_for_16k_pages(self) -> None:
+        cm = read("ports/shared/CMakeLists.txt")
+        self.assertRegex(cm, r"target_link_options\(vcport PRIVATE [^)]*-Wl,-z,max-page-size=16384")
