@@ -61,6 +61,39 @@ You can also **Create** a new locked file. Use the **same password** on a comput
 - Android can scan a **USB disk** (experimental).
 - A forced password still opens the volume — use a long password and keep keyfiles off the phone.
 
+## Testing and memory protection
+
+These results are for the current source. **They do not cover the 0.3.17 download**, which came out earlier.
+
+> **Warning: Apple memory tagging has not been tested on real hardware.** The developer has no iPhone or iPad with an A19 chip or later. If you have one, please report what you see.
+
+| Tested on 23 December 2026 | Result |
+| --- | --- |
+| App screens on a Pixel 10a (Android 17, memory tagging on) | 38 of 38 tests passed |
+| Password, PIM, key derivation, keyfile and header restore changes, all 15 encryption choices | 297 checks passed on the same phone |
+| Shared encryption and volume code on a Mac, with memory-error checks | 10 of 10 tests passed |
+| iPhone app | Builds. Not run on a real iPhone |
+
+**Memory tagging (MTE)** makes the phone catch many memory bugs as they happen.
+
+| Device | What you get |
+| --- | --- |
+| Android with MTE (Pixel 8 and later) | The app asks for it. The phone must have it switched on |
+| Android without MTE | The setting is ignored. Other memory checks stay on |
+| iPhone 17 / A19 and later, signed in Xcode | The app asks for it in soft mode: a bug writes a crash report and the app keeps running |
+| Older iPhones | The setting is ignored |
+| iPhone app from the unsigned IPA | No Apple memory tagging on any iPhone |
+
+**Not tested yet:** real USB sticks, phones that use 16 KB memory pages, and this version on an Android phone without MTE.
+
+**Good to know**
+
+- Changing the password does not re-encrypt your files. An old header backup and the old password still open the volume.
+- The app cannot change the encryption of an existing volume. Create a new one and copy your files over.
+- Fingerprint and face unlock are shelved.
+
+Details: [memory tagging](ports/docs/mte/README.md), [changelog](ports/CHANGELOG.md)
+
 ## Screenshots (0.3.12)
 
 Emulator UI, empty tabs. Click a picture for full size. [How we capture these](ports/docs/screenshots/README.md).
