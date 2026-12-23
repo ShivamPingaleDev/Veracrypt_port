@@ -400,6 +400,12 @@ internal fun MainActivity.ToolsPane(
             modifier = Modifier.fillMaxWidth().testTag("tools_test_vectors")
         ) { Text("Test vectors") }
 
+        OutlinedButton(
+            onClick = { status = NativeBridge.memtagStatusText() },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().testTag("tools_memtag_status")
+        ) { Text("Memory tagging status") }
+
         VcHint(PimEstimator.describe(createKdf, createPim))
         if (pimEstimateResult.isNotEmpty()) {
 

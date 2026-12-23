@@ -1,5 +1,10 @@
 // Device sideload uses your Apple ID in Xcode (Signing & Capabilities → Team).
 // Optional: copy to Signing.local.xcconfig and set DEVELOPMENT_TEAM (gitignored).
+// Defaults. Signing.local.xcconfig may override them, for example by
+// including EnhancedSecurity.xcconfig (see that file).
+CODE_SIGN_ENTITLEMENTS = VCPort/VCPort.entitlements
+VC_EXTRA_SWIFT_FLAGS =
+OTHER_SWIFT_FLAGS = $(inherited) $(VC_EXTRA_SWIFT_FLAGS)
 #include? "Signing.local.xcconfig"
 CODE_SIGN_STYLE = Automatic
 CODE_SIGN_IDENTITY = Apple Development

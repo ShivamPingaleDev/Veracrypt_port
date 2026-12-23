@@ -1,9 +1,10 @@
 # Hardware memory tagging (Android + iOS)
 
-Status: planned, not scheduled. Kept on `test_before` until the save-back,
-per-volume executor and native test/fuzz work land. Each step is hardening
-of existing paths, so it fits the freeze's "still allowed" list once it has
-a test ([FEATURE-BACKLOG.md](FEATURE-BACKLOG.md)).
+Status: in progress on `test_before` (Dec 2026). Official Google, AOSP,
+GrapheneOS and Apple guidance, and a table of what is done, are in
+[mte/README.md](mte/README.md). Each step is hardening of existing paths, so
+it fits the freeze's "still allowed" list once it has a test
+([FEATURE-BACKLOG.md](FEATURE-BACKLOG.md)).
 
 ## Why
 
