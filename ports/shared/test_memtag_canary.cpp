@@ -133,7 +133,7 @@ int main ()
 	const int wantAsymm = expect && strcmp (expect, "asymm") == 0;
 	if (expect && (wantAsymm || strcmp (expect, "async") == 0))
 	{
-		if (s.mode != VC_MEMTAG_ASYNC)
+		if (s.mode != VC_MEMTAG_ASYNC && !(wantAsymm && s.mode == VC_MEMTAG_ASYMM))
 		{
 			printf ("FAIL: expected async mode, probe says %d\n", s.mode);
 			return 1;
