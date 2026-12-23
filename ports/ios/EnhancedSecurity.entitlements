@@ -2,9 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Opt-in only: used when Signing.local.xcconfig includes
-	     EnhancedSecurity.xcconfig. The default build and the unsigned IPA keep
-	     VCPort.entitlements. See ports/docs/mte/apple-enhanced-security.md. -->
+	<!-- Default for builds signed in Xcode. The unsigned IPA carries no
+	     entitlements. Never run on real A19 or later hardware.
+	     See ports/docs/mte/apple-enhanced-security.md. -->
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)dev.shivampingale.vcport</string>

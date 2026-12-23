@@ -37,7 +37,7 @@ and history are in [../MEMORY-TAGGING.md](../MEMORY-TAGGING.md).
 
 | Item | Android | iOS |
 |---|---|---|
-| Opt-in | `memtagMode="sync"` in all builds, plus `gwpAsanMode="always"` and `allowNativeHeapPointerTagging="true"` | Opt-in Enhanced Security config, soft mode (`EnhancedSecurity.xcconfig`); default build unchanged |
+| Opt-in | `memtagMode="sync"` in all builds, plus `gwpAsanMode="always"` and `allowNativeHeapPointerTagging="true"` | Enhanced Security with tagging, soft mode, in every build signed in Xcode (`EnhancedSecurity.xcconfig`). **Not tested on real hardware.** The unsigned IPA does not have it |
 | Mode | sync in release too (attack surface: passwords, keys, untrusted volume data) | sync (Apple only has sync); soft mode until Apple supports hard mode for third-party apps |
 | App checks what was applied | `vc_memtag_status` reads `HWCAP2_MTE` and `PR_GET_TAGGED_ADDR_CTRL`; Tools > Memory tagging status | No Apple API; the button says so and reports only what the build asked for |
 | Device test | `MemtagStatusTest` (in the UI walk): MTE phone must report sync; cross-checks `/proc/cpuinfo` | `AppInterfaceSessionTests` checks the line never claims tagging is on |
@@ -49,9 +49,9 @@ and history are in [../MEMORY-TAGGING.md](../MEMORY-TAGGING.md).
 
 ## Still open
 
-- Run `MemtagStatusTest` and the full UI walk on an MTE phone (Pixel 8+ or
-  GrapheneOS), and the `memtag` build, and collect any tombstones.
-- iOS: build with `EnhancedSecurity.xcconfig` on Xcode 26 and an iPhone 17,
+- Run the UI walk on the `memtag` build. `MemtagStatusTest` and the native
+  tests have run on a Pixel 10a with tagging on.
+- iOS: run a signed build on an iPhone 17 (the developer has none),
   check soft-mode reports; check whether AltStore/SideStore re-signing keeps
   the hardened-process entitlements (nothing official says).
 - iOS pointer authentication needs an arm64e build of `libvc_mobile.a`.

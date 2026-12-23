@@ -47,6 +47,14 @@ open VCPort.xcodeproj
 
 `VCPortEnableUpdateCheck` in `Info.plist` is **false**. The app does not use the network. `experimental-biometrics` (which had live Check for updates) is **stale**.
 
+## Memory tagging (iPhone 17 / A19 and later)
+
+> **Warning: not tested on real hardware.** The developer has no iPhone or iPad with an A19 chip or later. The code is checked on a Pixel with Arm memory tagging and in emulation, and the iPhone build and its entitlements are checked, but nobody has run it on an iPhone that supports tagging. Please report what you see.
+
+A copy you sign in Xcode (26.4 or later) asks for Apple Enhanced Security with hardware memory tagging in **soft mode**: a memory error writes a crash report and the app keeps running. Older iPhones ignore it. The unsigned IPA for AltStore / SideStore does **not** have it, because an unsigned build carries no entitlements.
+
+If your Apple ID can't sign it, the two lines that turn it off are in `Signing.xcconfig`.
+
 ## AltStore / SideStore
 
 `altstore/source.json` is a source stub. After you have a signed IPA, add a `versions` entry with `downloadURL`, `size`, `version`, `buildVersion`, and `sha256`, then host the JSON (GitHub raw works). Users add that URL as a source in AltStore.

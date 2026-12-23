@@ -58,8 +58,9 @@ and the close-during-copy use-after-free.
 
 ## iOS: Memory Integrity Enforcement
 
-- Not on yet: no Enhanced Security entitlements, native core built as a
-  plain arm64 slice, project pinned to Xcode 15.
+- On in soft mode for builds signed in Xcode, but never run on real
+  hardware (the developer has no A19 device). The native core is still a
+  plain arm64 slice, so pointer authentication is off.
 - Open items:
   - Move to an Xcode that offers the Enhanced Security capability, and
     turn on hardware memory tagging for the app and the C/C++ core. The

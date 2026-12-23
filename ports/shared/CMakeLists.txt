@@ -102,6 +102,10 @@ else()
 	target_sources(vc_mobile PRIVATE vc_otg_stub.cpp)
 endif()
 target_compile_options(vc_mobile PRIVATE -fPIC -fno-strict-aliasing -fstack-protector-strong -fno-common -ftrivial-auto-var-init=zero)
+if(APPLE)
+	# Same libc++ checks Apple's Enhanced Security turns on for Xcode targets.
+	target_compile_definitions(vc_mobile PRIVATE _LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST)
+endif()
 # FORTIFY needs -O1+. Host Debug stays -O0; Android arm Debug already forces -O2.
 if(CMAKE_BUILD_TYPE MATCHES "Release|RelWithDebInfo|MinSizeRel")
 	target_compile_definitions(vc_mobile PRIVATE _FORTIFY_SOURCE=2)

@@ -415,9 +415,8 @@ enum VcMobileBridge {
         vc_auto_test()
     }
 
-    /// True when this build was signed with the opt-in Enhanced Security
-    /// entitlements (EnhancedSecurity.xcconfig), hardware memory tagging in
-    /// soft mode. iOS has no documented runtime check, so the line says what
+    /// True when this build was made with the Enhanced Security entitlements
+    /// (EnhancedSecurity.xcconfig), hardware memory tagging in soft mode. iOS has no documented runtime check, so the line says what
     /// the build asked for and does not claim tagging is active.
     static var enhancedSecurityBuild: Bool {
         #if VC_ENHANCED_SECURITY
@@ -434,9 +433,9 @@ enum VcMobileBridge {
         }
         let core = String(cString: buf)
         if enhancedSecurityBuild {
-            return core + " This build asks for Enhanced Security with hardware memory tagging in soft mode (iPhone 17 / A19 and later). Faults become crash reports, not stops."
+            return core + " This build asks for Enhanced Security with hardware memory tagging in soft mode (iPhone 17 / A19 and later). Faults become crash reports, not stops. Warning: not tested on real hardware, the developer has none."
         }
-        return core + " This build does not use Apple Enhanced Security."
+        return core + " This build does not ask for Apple memory tagging. Only a copy signed in Xcode does."
     }
 
     static func resetProgress() {

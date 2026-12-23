@@ -1,12 +1,12 @@
-// Opt-in Apple Enhanced Security + hardware memory tagging (soft mode).
-// Needs Xcode 26 or later and a signing identity whose profile allows the
-// hardened-process entitlements. To use it, add an include line for this
-// file (hash-include, then "EnhancedSecurity.xcconfig") to the gitignored
-// Signing.local.xcconfig. It is not spelled out here because XcodeGen's
-// xcconfig parser also follows include lines inside comments, and a
-// self-include recursed until xcodegen crashed.
-// The CI unsigned IPA does not use it: unsigned builds carry no entitlements,
-// and AltStore/SideStore re-signing has not been checked to keep them.
+// Apple Enhanced Security with hardware memory tagging (soft mode).
+// Default for builds signed in Xcode; Signing.xcconfig includes this file and
+// says how to turn it off. Needs Xcode 26.4 or later.
+//
+// WARNING: never run on real hardware. The developer has no iPhone or iPad
+// with an A19 chip or later. Older devices ignore the tagging entitlement.
+//
+// The unsigned IPA does not use it: unsigned builds carry no entitlements, and
+// AltStore/SideStore re-signing has not been checked to keep them.
 // Sources and reasoning: ports/docs/mte/apple-enhanced-security.md
 CODE_SIGN_ENTITLEMENTS = EnhancedSecurity.entitlements
 VC_EXTRA_SWIFT_FLAGS = -DVC_ENHANCED_SECURITY

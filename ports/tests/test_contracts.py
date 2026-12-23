@@ -1001,13 +1001,22 @@ class IosHighThreatTests(unittest.TestCase):
                 if line.lstrip().startswith("//"):
                     self.assertNotIn("#include", line, f"{path.name}: {line}")
 
-    def test_enhanced_security_is_opt_in(self) -> None:
-        signing = read("ports/ios/Signing.xcconfig")
-        self.assertIn("CODE_SIGN_ENTITLEMENTS = VCPort/VCPort.entitlements", signing)
-        self.assertNotIn("EnhancedSecurity.xcconfig\"", signing)
-        ent = read("ports/ios/EnhancedSecurity.entitlements")
-        self.assertIn("com.apple.security.hardened-process.checked-allocations.soft-mode", ent)
-        self.assertIn("com.apple.security.hardened-process.enhanced-security-version-string", ent)
+    def test_ios_memory_tagging_default_and_warning(self) -> None:
+        import plistlib
+        with open(ROOT / "ports/ios/EnhancedSecurity.entitlements", "rb") as f:
+            ent = plistlib.load(f)
+        base = "com.apple.security.hardened-process"
+        self.assertIs(ent[base], True)
+        self.assertEqual(ent[base + ".enhanced-security-version-string"], "2")
+        self.assertIs(ent[base + ".checked-allocations"], True)
+        self.assertIs(ent[base + ".checked-allocations.soft-mode"], True)
+        with open(ROOT / "ports/ios/VCPort/VCPort.entitlements", "rb") as f:
+            self.assertEqual(ent["keychain-access-groups"], plistlib.load(f)["keychain-access-groups"])
+        self.assertIn('#include "EnhancedSecurity.xcconfig"', read("ports/ios/Signing.xcconfig"))
+        # The unsigned IPA has no entitlements, so it must not claim tagging.
+        self.assertIn("VC_EXTRA_SWIFT_FLAGS= ", read("ports/ios/build-unsigned-ipa.sh"))
+        self.assertIn("not tested on real hardware", read("ports/ios/VCPort/VcMobileBridge.swift"))
+        self.assertIn("not tested on real hardware", read("ports/ios/README.md"))
 
     def test_entitlements_keychain_only(self) -> None:
         ent = read("ports/ios/VCPort/VCPort.entitlements")
