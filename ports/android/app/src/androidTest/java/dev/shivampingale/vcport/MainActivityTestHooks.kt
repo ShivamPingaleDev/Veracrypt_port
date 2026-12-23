@@ -425,7 +425,10 @@ fun MainActivity.testingReceiveFile(file: File) {
     val done = CountDownLatch(1)
     runOnUiThread {
         try {
-            handleIncoming(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.fromFile(file)))
+            handleIncoming(
+                android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.fromFile(file)),
+                allowOwnFiles = true,
+            )
         } finally {
             done.countDown()
         }

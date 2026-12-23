@@ -119,12 +119,33 @@ object ShareHelper {
         copyIncomingBounded(context, uri, nameHint).first
 
     /**
+     * Any app can send us a link. Opened in this process, a file:// link or
+     * one to our own providers would read VC Port's private files, so only
+     * another app's content:// link is accepted. The authority may carry a
+     * "user@" prefix; compare what follows it.
+     */
+    fun isForeignContent(packageName: String, scheme: String?, authority: String?): Boolean {
+        if (!scheme.equals("content", ignoreCase = true)) return false
+        val host = authority?.substringAfterLast('@')?.lowercase().orEmpty()
+        val own = packageName.lowercase()
+        return host.isNotEmpty() && host != own && !host.startsWith("$own.")
+    }
+
+    /**
      * #15: the exported SEND / VIEW path. Declared size and free space are
      * checked first, the copy stops at [IncomingCopy.budget], every arrival
      * gets its own folder (no name clash with an earlier one), and a refused
      * or failed copy leaves nothing behind.
      */
-    fun copyIncomingBounded(context: Context, uri: Uri, nameHint: String?): Pair<File?, IncomingCopy.Outcome> {
+    fun copyIncomingBounded(
+        context: Context,
+        uri: Uri,
+        nameHint: String?,
+        allowOwnFiles: Boolean = false,
+    ): Pair<File?, IncomingCopy.Outcome> {
+        if (!allowOwnFiles && !isForeignContent(context.packageName, uri.scheme, uri.authority)) {
+            return null to IncomingCopy.Outcome.FAILED
+        }
         val resolver = context.contentResolver
         var queried: String? = null
         var declared: Long? = null

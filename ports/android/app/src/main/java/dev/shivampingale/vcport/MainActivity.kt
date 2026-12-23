@@ -3319,7 +3319,8 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    internal fun handleIncoming(intent: Intent?) {
+    /** [allowOwnFiles] is for device tests only; every real intent uses the default. */
+    internal fun handleIncoming(intent: Intent?, allowOwnFiles: Boolean = false) {
         if (intent == null) return
         if (PanicIntents.isPanicRequest(intent)) {
             // This activity is exported. Any app could send this, so it never
@@ -3355,7 +3356,7 @@ class MainActivity : AppCompatActivity() {
             var refused = 0
             try {
                 for (uri in uris) {
-                    val (file, outcome) = ShareHelper.copyIncomingBounded(this, uri, null)
+                    val (file, outcome) = ShareHelper.copyIncomingBounded(this, uri, null, allowOwnFiles)
                     if (outcome == IncomingCopy.Outcome.TOO_LARGE) refused++
                     if (file != null) {
                         first = file
