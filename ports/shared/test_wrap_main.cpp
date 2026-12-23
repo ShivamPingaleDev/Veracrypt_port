@@ -426,6 +426,80 @@ static void test_unwrap_fuzz (void)
 	vc_secure_wipe (pw, sizeof (pw));
 }
 
+
+#ifdef VC_WRAP_TEST_HOOKS
+/* vc_wrap.cpp, test builds only. */
+extern void (*vc_wrap_test_between_passes) (const char *src_path);
+static long g_flip_at = -1;
+
+static void flip_between_passes (const char *src_path)
+{
+	FILE *f = fopen (src_path, "r+b");
+	if (!f)
+		return;
+	if (fseek (f, g_flip_at, SEEK_SET) == 0)
+	{
+		int c = fgetc (f);
+		fseek (f, g_flip_at, SEEK_SET);
+		fputc (c ^ 0x20, f);
+	}
+	fclose (f);
+}
+
+static int dir_is_empty (const char *dir)
+{
+	char cmd[700];
+	snprintf (cmd, sizeof (cmd), "ls -A '%s' | wc -l", dir);
+	FILE *p = popen (cmd, "r");
+	int n = -1;
+	if (p)
+	{
+		if (fscanf (p, "%d", &n) != 1)
+			n = -1;
+		pclose (p);
+	}
+	return n == 0;
+}
+
+/* The wrap sits on shared storage or a USB stick and is changed after the
+ * MAC check but before decryption. The swapped bytes must never reach the
+ * output: unwrap fails and leaves nothing behind. */
+static void test_unwrap_changed_between_passes (void)
+{
+	char plain[512], wrap[512], outdir[512], outpath[1024];
+	path_in (plain, sizeof (plain), "toctou.bin");
+	path_in (wrap, sizeof (wrap), "toctou.vcpw");
+	path_in (outdir, sizeof (outdir), "toctou-out");
+	mkdir (outdir, 0700);
+	static char body[200000];
+	for (size_t i = 0; i < sizeof (body); ++i)
+		body[i] = (char) (i * 7);
+	write_file (plain, body, sizeof (body));
+	const char *pw = "toctou-password";
+	expect (vc_wrap_file (plain, wrap, pw, strlen (pw), "toctou.bin") == VC_OK, "wrap for swap test");
+	const long spots[] = { 76, 80, 90, 5000, 150000, 199999 + 76 + 2 + 10 };
+	for (size_t i = 0; i < sizeof (spots) / sizeof (spots[0]); ++i)
+	{
+		char copy[512];
+		path_in (copy, sizeof (copy), "toctou-copy.vcpw");
+		copy_file (wrap, copy);
+		g_flip_at = spots[i];
+		vc_wrap_test_between_passes = flip_between_passes;
+		outpath[0] = 'x';
+		int rc = vc_unwrap_file (copy, outdir, pw, strlen (pw), outpath, sizeof (outpath));
+		vc_wrap_test_between_passes = NULL;
+		char msg[160];
+		snprintf (msg, sizeof (msg), "byte %ld changed between MAC check and decrypt: refused, nothing written", spots[i]);
+		expect (rc != VC_OK && outpath[0] == 0 && dir_is_empty (outdir), msg);
+		unlink (copy);
+	}
+	outpath[0] = 0;
+	expect (vc_unwrap_file (wrap, outdir, pw, strlen (pw), outpath, sizeof (outpath)) == VC_OK,
+		"same wrap untouched still opens");
+	unlink (outpath);
+}
+#endif
+
 int main (void)
 {
 	snprintf (g_tmp, sizeof (g_tmp), "/tmp/vcport-test-%d", (int) getpid ());
@@ -437,6 +511,12 @@ int main (void)
 	test_wrap_payloads ();
 	test_tamper_and_salt ();
 	test_unwrap_fuzz ();
+#ifdef VC_WRAP_TEST_HOOKS
+	test_unwrap_changed_between_passes ();
+#else
+	printf ("FAIL  built without VC_WRAP_TEST_HOOKS: swap test skipped\n");
+	g_fail = 1;
+#endif
 
 	printf ("\n%d passed, %s\n", g_pass, g_fail ? "TEST RUN FAILED" : "TEST RUN PASSED");
 	return g_fail;

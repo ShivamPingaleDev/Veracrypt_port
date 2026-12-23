@@ -39,6 +39,8 @@ object NativeBridge {
     external fun listDir(handle: Long, path: String, offset: Int): Array<String>
     fun listDir(handle: Long, path: String): Array<String> = listDir(handle, path, 0)
     external fun exportFile(handle: Long, name: String, destPath: String): Int
+    /** As [exportFile], but returns -13 (too large) before creating [destPath] when the file is over [maxBytes] (#29). */
+    external fun exportFileMax(handle: Long, name: String, destPath: String, maxBytes: Long): Int
     external fun importFile(handle: Long, destDir: String, srcPath: String, destName: String): Int
     external fun deleteFile(handle: Long, path: String): Int
     external fun mkdir(handle: Long, parentDir: String, name: String): Int
@@ -99,13 +101,20 @@ object NativeBridge {
     external fun testVectors(): Int
     /** Official CRC-32, Argon2id, and EncryptionTest::TestAll. */
     external fun autoTest(): Int
+    /**
+     * Hardware memory tagging as the kernel applied it to this process:
+     * [platformProbe, hwSupported, mode, topByteIgnore, stackTaggingBuild].
+     * mode: -1 unknown, 0 off, 1 sync, 2 async, 3 asymmetric.
+     */
+    external fun memtagStatus(): IntArray?
+    external fun memtagStatusText(): String
     external fun resetProgress()
     external fun setProgress(percent: Int, phase: String)
     external fun progressPercent(): Int
     external fun progressPhase(): String
 
     /**
-     * True for a volume handle, false for an openVolume error code (0, -1..-11).
+     * True for a volume handle, false for an openVolume error code (0, -1..-12).
      * Handles are opaque native tokens, not addresses: always odd and at least
      * 1024 away from zero. Same check as jni_live_handle in android_jni.cpp.
      */

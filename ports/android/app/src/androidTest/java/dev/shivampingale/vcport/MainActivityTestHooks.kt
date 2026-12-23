@@ -281,19 +281,39 @@ fun MainActivity.testingFilesAppRootLabels(): List<String> = OtgMountShare.roots
 /** Root ids the system Files app opens. Empty unless the user allowed sharing. */
 fun MainActivity.testingFilesAppRootIds(): List<String> = OtgMountShare.roots().map { it.id }
 
+/** Same path as tapping a folder row (#78: navigateTo, selection cleared). */
 fun MainActivity.testingOpenDir(name: String) {
     runOnUiThread {
         val next = joinDir(dirPathState.value, name)
-        dirPathState.value = next
-        loadDir(handleState.value, next, { entriesState.value = it }, { statusState.value = it })
+        if (next == null) statusState.value = EntryName.REFUSED
+        else navigateTo(handleState.value, next)
     }
 }
 
+/** Same path as the Up button. */
 fun MainActivity.testingGoParent() {
+    runOnUiThread { navigateTo(handleState.value, parentDir(dirPathState.value)) }
+}
+
+/** Same path as a path-bar jump (#78). */
+fun MainActivity.testingGoToPath(target: String) {
+    runOnUiThread { navigateTo(handleState.value, target) }
+}
+
+fun MainActivity.testingDirPath(): String = dirPathState.value
+
+fun MainActivity.testingSelectedNames(): Set<String> = selectedNamesState.value
+
+/** Same path as the Delete button: the first selected row in the current listing. */
+fun MainActivity.testingDeleteSelected() {
     runOnUiThread {
-        val next = parentDir(dirPathState.value)
-        dirPathState.value = next
-        loadDir(handleState.value, next, { entriesState.value = it }, { statusState.value = it })
+        val entry = entriesState.value.firstOrNull { it.name in selectedNamesState.value }
+        if (entry == null) {
+            statusState.value = "Tap a file or folder, then Delete."
+            return@runOnUiThread
+        }
+        deleteVaultEntry(handleState.value, dirPathState.value, entry,
+            { entriesState.value = it }, { statusState.value = it })
     }
 }
 
@@ -375,3 +395,73 @@ fun MainActivity.testingVolumeInfo(): String? {
     return NativeBridge.volumeInfo(handle)
 }
 
+
+/**
+ * #44/#55: select [file] the way a Files pick does: the app works on a copy
+ * in its cache and [file] is the source it must save back to.
+ */
+fun MainActivity.testingSelectContainerCopy(file: File): Boolean {
+    val uri = Uri.fromFile(file)
+    val cache = copyToCache(uri)
+    if (cache.isEmpty()) return false
+    val done = CountDownLatch(1)
+    runOnUiThread {
+        try {
+            pathState.value = cache
+            containerUriState.value = uri
+            containerLabelState.value = file.name
+            incomingState.value = null
+            statusState.value = "Selected ${file.name}. Open volume to browse folders here."
+            tabState.intValue = 0
+        } finally {
+            done.countDown()
+        }
+    }
+    return done.await(5, TimeUnit.SECONDS)
+}
+
+/** #64: a file arrives (share / Open with) while a volume may be mounted. */
+fun MainActivity.testingReceiveFile(file: File) {
+    val done = CountDownLatch(1)
+    runOnUiThread {
+        try {
+            handleIncoming(
+                android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.fromFile(file)),
+                allowOwnFiles = true,
+            )
+        } finally {
+            done.countDown()
+        }
+    }
+    done.await(10, TimeUnit.SECONDS)
+    // #15: the copy runs off the main thread now; wait for it to land.
+    val deadline = System.currentTimeMillis() + 30_000
+    while (incomingBusy.get() && System.currentTimeMillis() < deadline) Thread.sleep(50)
+    val idle = CountDownLatch(1)
+    runOnUiThread { idle.countDown() }
+    idle.await(5, TimeUnit.SECONDS)
+}
+
+/** #55: the same calls the Mounted tab's Rename, Delete, and Wipe free space make. */
+fun MainActivity.testingRenameNamed(name: String, newName: String) {
+    runOnUiThread {
+        val entry = entriesState.value.firstOrNull { it.name == name } ?: return@runOnUiThread
+        renameVaultEntry(handleState.value, dirPathState.value, entry, newName,
+            { entriesState.value = it }, { statusState.value = it })
+    }
+}
+
+fun MainActivity.testingDeleteNamed(name: String) {
+    runOnUiThread {
+        val entry = entriesState.value.firstOrNull { it.name == name } ?: return@runOnUiThread
+        deleteVaultEntry(handleState.value, dirPathState.value, entry,
+            { entriesState.value = it }, { statusState.value = it })
+    }
+}
+
+fun MainActivity.testingWipeFreeSpace() {
+    runOnUiThread {
+        wipeFreeSpace(handleState.value, dirPathState.value,
+            { entriesState.value = it }, { statusState.value = it })
+    }
+}

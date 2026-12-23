@@ -136,5 +136,212 @@ class PlaintextLeftoverTests(unittest.TestCase):
         self.assertIn("if (result == null) KeyfileIo.wipe(outFile)", copy)
 
 
+class FsWriteOrderContracts(unittest.TestCase):
+    """#22 #50 #51 #70 #84: FAT/exFAT silent corruption. Behaviour is tested
+    in vc_fs_faults_test (every write, crash point, flush and read of each
+    operation, an independent checker and fsck) and FsWriteOrderTest(s) on
+    both phones. These checks keep the pieces from drifting apart."""
+
+    def test_damaged_code_is_shared_and_shown_on_both_phones(self) -> None:
+        h = read("ports/shared/vc_mobile.h")
+        self.assertIn("VC_ERR_DAMAGED = -12", h)
+        kt = read(KT + "MainActivity.kt")
+        ios = read("ports/ios/VCPort/ContentView.swift")
+        self.assertEqual(kt.count("-12 -> coded("), 3)
+        self.assertEqual(ios.count("case -12: return coded("), 3)
+
+    def test_directories_are_read_whole_or_refused(self) -> None:
+        src = read("ports/shared/vc_mobile.cpp")
+        # No prefix reads: the old 8 MiB stop and 32768-entry parse cap.
+        self.assertNotIn("8 * 1024 * 1024", src)
+        self.assertNotIn("cap > 32768", src)
+        self.assertIn("VC_FAT_READ_FAILED", src)
+        ex = read("ports/shared/vc_exfat.cpp")
+        self.assertNotIn("hops++ < 4096", ex)
+        self.assertNotIn("save_root_prefix", ex)
+
+    def test_directory_writes_go_through_the_ordered_store(self) -> None:
+        src = read("ports/shared/vc_mobile.cpp")
+        ex = read("ports/shared/vc_exfat.cpp")
+        self.assertNotIn("fat_store_dir", src)
+        self.assertIn("fat_dir_commit (", src)
+        self.assertIn("ex_commit (", ex)
+        self.assertNotIn("write_chain (", ex)
+        for text in (src, ex):
+            self.assertIn('#include "vc_dir_store.h"', text)
+
+    def test_fault_test_runs_everywhere(self) -> None:
+        cm = read("ports/shared/CMakeLists.txt")
+        self.assertIn("add_executable(vc_fs_faults_test test_fs_faults_main.cpp)", cm)
+        san = read("ports/shared/run_native_sanitized.sh")
+        self.assertIn("vc_fs_faults_test", san)
+        suite = read("ports/android/app/src/androidTest/java/dev/shivampingale/vcport/UiWalkSuite.kt")
+        self.assertIn("FsWriteOrderTest::class", suite)
+        walk = read("ports/scripts/run-ui-walk.sh")
+        self.assertIn("VCPortTests/FsWriteOrderTests", walk)
+
+
+class MediumBundleSixTests(unittest.TestCase):
+    """B6 (#15 #38 #43 #48). Behaviour: IncomingCopyTest (JVM),
+    vc_hostile_meta_test (#38), vc_volume_test (#43). These keep the app
+    wiring from drifting."""
+
+    def test_incoming_share_is_bounded_and_off_the_main_thread(self) -> None:
+        share = read(KT + "ShareHelper.kt")
+        self.assertIn("IncomingCopy.budget(inbox.usableSpace)", share)
+        self.assertIn('File(inbox, "in-" + java.util.UUID.randomUUID()', share)
+        self.assertNotIn("input.copyTo(output)", share)
+        main = read(KT + "MainActivity.kt")
+        handle = main.split("internal fun handleIncoming(", 1)[1].split("private fun finishIncoming", 1)[0]
+        self.assertIn("Thread {", handle)
+        self.assertIn("copyIncomingBounded", handle)
+
+    def test_nested_volume_always_full_format(self) -> None:
+        native = read("ports/shared/vc_mobile.cpp")
+        self.assertIn("options->full_format != 0 || hiddenSize > 0", native)
+        self.assertIn("fullFormat = createFullFormat || createHidden", read(KT + "CreateVolumeForm.kt"))
+        self.assertIn("let fullFormat = createFullFormat || createHidden", read("ports/ios/VCPort/ContentView.swift"))
+        self.assertIn("if (same_secret (*password, *hiddenPassword))", native)
+
+    def test_old_biometric_factors_are_still_wiped(self) -> None:
+        """Fingerprint unlock is shelved, but older builds may have left keys."""
+        self.assertIn('"vc_port_volume_key_v3"', read(KT + "Hardening.kt"))
+        self.assertIn("Hardening.forgetDeviceUnlock(", read(KT + "ToolsPane.kt"))
+        tools = read("ports/ios/VCPort/ContentView+Tools.swift")
+        wipe = tools.split('Button("Wipe cached passwords")', 1)[1].split("}", 1)[0]
+        self.assertIn("BiometricStore.deleteAll()", wipe)
+        self.assertIn("BiometricStore.deleteAll()", read("ports/ios/VCPort/ContentView.swift"))
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class HeaderAndSaveTruthTests(unittest.TestCase):
+    """Medium bundle 1: #41 #44 #55 #64 #80. Behaviour is tested natively
+    (test_header_commit_main.cpp), in HeaderCommitTest (JVM), and in the
+    Android/iOS walks (HeaderSaveTruthTest). These keep the pieces wired."""
+
+    def test_native_builds_both_headers_before_writing(self) -> None:
+        src = read("ports/shared/vc_mobile.cpp")
+        reenc = src[src.index("static int ReEncryptOpened"):src.index("int vc_change_header")]
+        self.assertNotIn("ReEncryptHeader", reenc)
+        self.assertLess(reenc.index("EncryptHeaderCopy (header, password, pim, kdf, backup)"), reenc.index("CommitHeaders"))
+        restore = src[src.index("int vc_restore_headers"):src.index("int vc_generate_keyfile")]
+        self.assertIn("CommitHeaders (volume", restore)
+        self.assertNotIn("volume.Write (newHeader)", restore)
+        commit = src[src.index("static int CommitHeaders"):src.index("static int EncryptHeaderCopy")]
+        self.assertLess(commit.index("WriteHeaderSlot (file, backupOffset, backup)"),
+                        commit.index("WriteHeaderSlot (file, primaryOffset, primary)"),
+                        "backup slot first, primary is the commit point")
+        self.assertIn("HeaderSlotMatches", commit)
+
+    def test_fault_hooks_never_reach_phone_builds(self) -> None:
+        src = read("ports/shared/vc_mobile.cpp")
+        hook = src.index("void vc_testing_set_header_fault")
+        guard = src.rindex("#ifdef VC_TEST_FAULTS", 0, hook)
+        self.assertNotIn("#endif", src[guard:hook])
+        self.assertNotIn("#else", src[guard:hook])
+        cmake = read("ports/shared/CMakeLists.txt")
+        define = cmake.index("VC_TEST_FAULTS=1")
+        branch = cmake.rindex("elseif(NOT CMAKE_SYSTEM_NAME STREQUAL \"iOS\")", 0, define)
+        self.assertGreater(branch, cmake.index("if(ANDROID)\n\tadd_library(vcport SHARED"))
+        self.assertIn("vc_header_commit_test", read("ports/shared/run_native_sanitized.sh"))
+
+    def test_header_tools_report_success_only_after_save(self) -> None:
+        kt = read(KT + "MainActivity.kt")
+        body = kt[kt.index("internal fun runChangeHeader("):kt.index("private class HeaderCommitResult")]
+        self.assertNotIn("closeMountedVolume()", body)
+        self.assertIn("withHeaderTarget(", body)
+        self.assertLess(body.index("commitHeaderToSource(rc"), body.index("rememberUnlock("))
+        self.assertIn("HeaderCommit.succeeded(commit.outcome)", body)
+        for fn in ("internal fun backupVolumeHeader(", "private fun restoreVolumeHeader(", "internal fun restoreEmbeddedHeader("):
+            seg = kt[kt.index(fn):kt.index("}.start()", kt.index(fn))]
+            self.assertNotIn("closeMountedVolume()", seg, fn)
+            self.assertIn("withHeaderTarget(", seg, fn)
+        swift = read("ports/ios/VCPort/ContentView.swift")
+        ios = swift[swift.index("func runChangeHeader("):swift.index("func headerToolStatus(")]
+        self.assertNotIn("closeVolume()", ios)
+        self.assertLess(ios.index("commitHeaderToPicked(rc"), ios.index("rememberUnlock("))
+        self.assertNotIn("saveHeaderChangeToPicked", swift)
+
+    def test_remembered_secret_is_bound_to_its_container(self) -> None:
+        kt = read(KT + "MainActivity.kt")
+        self.assertIn("rememberUnlock(text, pimText, uriKey)", kt)
+        self.assertIn("if (rememberedSecretApplies()) lastUnlockPassword else", kt)
+        swift = read("ports/ios/VCPort/ContentView.swift")
+        self.assertIn("rememberedSecretApplies ? lastUnlockPassword", swift)
+        self.assertIn("key: HeaderCommit.key(picked?.source ?? sourceURL)", swift)
+
+    def test_every_volume_change_autosaves(self) -> None:
+        kt = read(KT + "MainActivity.kt")
+        for fn in ("internal fun renameVaultEntry(", "internal fun deleteVaultEntry(", "internal fun wipeFreeSpace(",
+                   "private fun exportToDevice(", "private fun exportManyToDevice("):
+            start = kt.index(fn)
+            seg = kt[start:kt.index("}.start()", start)]
+            self.assertIn("autoSaveSaveWarning(setOf(handle))", seg, fn)
+        swift = read("ports/ios/VCPort/ContentView.swift")
+        for fn in ("func renameSelected(", "func deleteSelected(", "func wipeFreeSpace(", "func exportToDevice("):
+            start = swift.index(fn)
+            seg = swift[start:swift.index("\n    func ", start + 10)]
+            self.assertTrue("autoSaveThenReport(" in seg or "autoSaveSaveWarning(" in seg, fn)
+
+    def test_tool_saver_checks_the_write(self) -> None:
+        kt = read(KT + "MainActivity.kt")
+        saver = kt[kt.index("val toolSaver ="):kt.index("val restoreHeaderPicker")]
+        self.assertNotIn("openOutputStream", saver)
+        self.assertIn("saveToolFile(file, uri)", saver)
+        fn = kt[kt.index("internal fun saveToolFile("):]
+        fn = fn[:fn.index("\n    }\n")]
+        self.assertIn("copyFileToUri(file, uri)", fn)
+
+
+class WrongEntryContracts(unittest.TestCase):
+    """#78 #74 #35 #82: actions reach the entry shown. Behaviour is tested in
+    vc_fs_integrity_test (crafted names, two-dot names), EntryNameTest /
+    WrongEntryTests (pure rules) and the WrongEntry walks on both phones."""
+
+    def test_exfat_refuses_only_dot_components(self) -> None:
+        src = read("ports/shared/vc_exfat.cpp")
+        self.assertNotIn('strstr (path, "..")', src)
+        self.assertIn("int path_bad (const char *path)", src)
+
+    def test_listed_names_only_join_through_entry_name(self) -> None:
+        kt = read(KT + "MainActivity.kt")
+        self.assertIn("internal fun joinDir(dir: String, name: String): String? = EntryName.join(dir, name)", kt)
+        self.assertNotIn('"hash-${entry.name}"', kt)
+        ios = read("ports/ios/VCPort/ContentView.swift")
+        self.assertIn("func joinDir(_ dir: String, _ name: String) -> String? {", ios)
+        self.assertNotIn('"hash-\\(entry.name)"', ios)
+        # No listed name becomes a host path in the temp folder (#35).
+        self.assertIsNone(re.search(r"temporaryDirectory\s*\.appendingPathComponent\(entry\.name", ios))
+        provider = read(KT + "VolumeDocumentsProvider.kt")
+        self.assertIn("if (!EntryName.isSafe(e.first)) continue", provider)
+
+    def test_both_entry_name_rules_agree(self) -> None:
+        kt = read(KT + "EntryName.kt")
+        swift = read("ports/ios/VCPort/EntryName.swift")
+        for text in (kt, swift):
+            self.assertIn('name == "." || name == ".."', text)
+        self.assertIn("it == '/' || it == '\\\\' || it < ' ' || it == '\\u007f'", kt)
+        self.assertIn('$0 == "/" || $0 == "\\\\" || $0.value < 0x20 || $0.value == 0x7F', swift)
+
+    def test_folder_changes_go_through_navigate(self) -> None:
+        kt = read(KT + "MainActivity.kt")
+        self.assertNotIn("dirPath = parentDir(dirPath)", kt)
+        self.assertNotIn("dirPath = joinDir(", kt)
+        nav = kt.split("internal fun navigateTo(", 1)[1].split("\n    }\n", 1)[0]
+        self.assertIn("onListed = {", nav)
+        mounted = read("ports/ios/VCPort/ContentView+Mounted.swift")
+        self.assertNotIn("dirPath = parentDir(dirPath)", mounted)
+        self.assertNotIn("dirPath = joinDir(", mounted)
+        ios = read("ports/ios/VCPort/ContentView.swift")
+        nav = ios.split("func navigate(to target: String) {", 1)[1].split("\n    }\n", 1)[0]
+        self.assertLess(nav.index(".failure"), nav.index("dirPath = target"))
+
+
+class PageSizeContracts(unittest.TestCase):
+    """Android warns on every launch when a library is linked for 4 KB pages."""
+
+    def test_android_library_links_for_16k_pages(self) -> None:
+        cm = read("ports/shared/CMakeLists.txt")
+        self.assertRegex(cm, r"target_link_options\(vcport PRIVATE [^)]*-Wl,-z,max-page-size=16384")

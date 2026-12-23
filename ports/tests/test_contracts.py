@@ -465,14 +465,16 @@ class AndroidHighThreatTests(unittest.TestCase):
             self.assertNotIn("Save extra keyfile for a computer", blob)
             self.assertNotIn("How it works:", blob)
             self.assertNotIn("Create phone-unlock keyfile", blob)
-        self.assertIn("Unlock with fingerprint / face", main)
-        self.assertIn("BuildConfig.ENABLE_BIOMETRIC", main)
+        self.assertNotIn("Unlock with fingerprint / face", main)
+        self.assertNotIn("BiometricVault", main)
         self.assertNotIn("Unlock with Face ID", view)
         self.assertIn("copyOwned", read("ports/android/app/src/main/java/dev/shivampingale/vcport/UnlockFactors.kt"))
-        self.assertTrue(
+        # Fingerprint unlock is shelved; only the leftover cleanup remains.
+        self.assertFalse(
             (PORTS / "android/app/src/main/java/dev/shivampingale/vcport/BiometricVault.kt").exists()
         )
-        self.assertTrue((PORTS / "ios/VCPort/BiometricStore.swift").exists())
+        self.assertNotIn("LocalAuthentication", read("ports/ios/VCPort/BiometricStore.swift"))
+        self.assertNotIn("NSFaceIDUsageDescription", read("ports/ios/VCPort/Info.plist"))
 
     def test_backup_excludes_everything(self) -> None:
         backup = read("ports/android/app/src/main/res/xml/backup_rules.xml")
@@ -522,9 +524,9 @@ class AndroidHighThreatTests(unittest.TestCase):
         self.assertIn("lastUnlockPassword", view)
         self.assertIn("private fun wipeUnlockForm()", main)
         self.assertIn("func wipeUnlockForm()", view)
-        self.assertIn("rememberUnlock(text, pimText)", main)
-        self.assertIn("rememberUnlock(text, pimText)", view)
-        android_open = main.split("private fun openVolumeWithFactors")[1].split("private fun handleIncoming")[0]
+        self.assertIn("rememberUnlock(text, pimText, uriKey)", main)
+        self.assertIn("rememberUnlock(text, pimText, key:", view)
+        android_open = main.split("private fun openVolumeWithFactors")[1].split("internal fun handleIncoming")[0]
         self.assertNotIn("unlockPassword(", android_open)
         self.assertIn("wipeUnlockForm()", android_open)
         ios_open = view.split("func startOpenVolume()")[1].split("func wipeFile")[0]
@@ -584,7 +586,7 @@ class AndroidHighThreatTests(unittest.TestCase):
         self.assertIn("sessionResetPulseState.intValue++", complete)
         self.assertIn('File(cacheDir, "containers")', main)
         self.assertIn("KeyfileIo.uniqueNamed", main)
-        copy = main.split("private fun copyToCache")[1].split("\n}")[0]
+        copy = main.split("internal fun copyToCache")[1].split("\n}")[0]
         self.assertIn("uniqueNamed", copy)
         self.assertNotIn("File(cacheDir, name)", copy)
         ios_save = view.split("SystemFiles.exportCopy(url: dest)")[1].split("func openVolume()")[0]
@@ -772,9 +774,8 @@ class AndroidHighThreatTests(unittest.TestCase):
         self.assertIn("VolumeDocumentsProvider", github)
         self.assertNotIn("USE_BIOMETRIC", foss)
         self.assertNotIn("USE_BIOMETRIC", github)
-        self.assertIn("ENABLE_BIOMETRIC', 'false'", gradle)
-        self.assertNotIn("ENABLE_BIOMETRIC', 'true'", gradle)
-        self.assertIn("androidx.biometric", gradle)
+        self.assertNotIn("ENABLE_BIOMETRIC", gradle)
+        self.assertNotIn("androidx.biometric", gradle)
         self.assertIn("Nothing auto-mounts", main)
         self.assertIn("ENABLE_OTG_DISK", gradle)
         self.assertIn("OtgVolumePanel", main)
@@ -992,6 +993,31 @@ class IosHighThreatTests(unittest.TestCase):
         self.assertIn("<key>NSPrivacyCollectedDataTypes</key>", privacy)
         self.assertIn("<array/>", privacy)
 
+    def test_xcconfig_comments_have_no_include(self) -> None:
+        # XcodeGen follows include lines even inside // comments; a commented
+        # self-include in EnhancedSecurity.xcconfig crashed xcodegen in CI.
+        for path in sorted((ROOT / "ports/ios").glob("*.xcconfig")):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.lstrip().startswith("//"):
+                    self.assertNotIn("#include", line, f"{path.name}: {line}")
+
+    def test_ios_memory_tagging_default_and_warning(self) -> None:
+        import plistlib
+        with open(ROOT / "ports/ios/EnhancedSecurity.entitlements", "rb") as f:
+            ent = plistlib.load(f)
+        base = "com.apple.security.hardened-process"
+        self.assertIs(ent[base], True)
+        self.assertEqual(ent[base + ".enhanced-security-version-string"], "2")
+        self.assertIs(ent[base + ".checked-allocations"], True)
+        self.assertIs(ent[base + ".checked-allocations.soft-mode"], True)
+        with open(ROOT / "ports/ios/VCPort/VCPort.entitlements", "rb") as f:
+            self.assertEqual(ent["keychain-access-groups"], plistlib.load(f)["keychain-access-groups"])
+        self.assertIn('#include "EnhancedSecurity.xcconfig"', read("ports/ios/Signing.xcconfig"))
+        # The unsigned IPA has no entitlements, so it must not claim tagging.
+        self.assertIn("VC_EXTRA_SWIFT_FLAGS= ", read("ports/ios/build-unsigned-ipa.sh"))
+        self.assertIn("not tested on real hardware", read("ports/ios/VCPort/VcMobileBridge.swift"))
+        self.assertIn("not tested on real hardware", read("ports/ios/README.md"))
+
     def test_entitlements_keychain_only(self) -> None:
         ent = read("ports/ios/VCPort/VCPort.entitlements")
         self.assertIn("keychain-access-groups", ent)
@@ -1076,7 +1102,12 @@ class CrossPortGuiParityTests(unittest.TestCase):
         self.assertIn("generatePassword(64)", main)
         self.assertIn("64-character password", main)
         lock = main.split("private fun lockSession")[1].split("private fun panicWipe")[0]
-        self.assertNotIn("SensitiveClipboard.forget", lock)
+        # #60: Dismount / idle / lock / wipe clear only our own copied password;
+        # Home (dismountOnLeave) keeps it for pasting into Notes.
+        self.assertIn("SensitiveClipboard.forgetOwn(this)", lock)
+        self.assertNotIn("SensitiveClipboard.forget(", lock)
+        leave = main.split("private fun dismountOnLeave()")[1].split("\n    }\n")[0]
+        self.assertNotIn("SensitiveClipboard.forget", leave)
         onstop = main.split("override fun onStop()")[1].split("internal fun closeMountedVolume()")[0]
         self.assertIn("dismountOnLeave()", onstop)
         self.assertNotIn("lockSession()", onstop)
@@ -1095,7 +1126,10 @@ class CrossPortGuiParityTests(unittest.TestCase):
         self.assertIn("Copy once", view)
         self.assertIn("64-character password", view)
         lock = view.split("func lockSession")[1].split("func panicWipe")[0]
+        self.assertIn("SensitivePaste.forgetOwn()", lock)
         self.assertNotIn("SensitivePaste.forget()", lock)
+        leave = view.split("func dismountOnLeave()")[1].split("\n    }\n")[0]
+        self.assertNotIn("SensitivePaste.forget", leave)
         self.assertIn("dismountOnLeave()", view)
         self.assertIn("Create form kept", view)
         self.assertIn("generatePassword(length: Int32 = 64)", read("ports/ios/VCPort/VcMobileBridge.swift"))
@@ -1310,8 +1344,11 @@ class SharedNativeContractsTests(unittest.TestCase):
         mobile = read("ports/shared/vc_mobile.cpp")
         self.assertIn("fat_find_path", mobile)
         self.assertIn("EXFAT   ", mobile)
-        self.assertIn("fopen_private_write", wrap)
-        self.assertIn("O_CREAT | O_TRUNC, 0600", wrap)
+        # Output goes to a private temp file (mkstemp + 0600), renamed into
+        # place only after every byte is written (and, on unwrap, re-MACed).
+        self.assertIn("open_partial_next_to", wrap)
+        self.assertIn("fchmod (fd, 0600)", wrap)
+        self.assertIn("rename (s.partial", wrap)
         self.assertIn("mlock", wrap)
         self.assertIn("sanitize_name", wrap)
 

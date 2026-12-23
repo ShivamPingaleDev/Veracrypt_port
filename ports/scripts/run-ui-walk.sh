@@ -48,6 +48,21 @@ fi
 if [ -f "$PORTS/ios/VCPortTests/ContainerSyncTests.swift" ]; then
 	ios_only="$ios_only -only-testing:VCPortTests/ContainerSyncTests"
 fi
+if [ -f "$PORTS/ios/VCPortTests/HeaderSaveTruthTests.swift" ]; then
+	ios_only="$ios_only -only-testing:VCPortTests/HeaderSaveTruthTests"
+fi
+if [ -f "$PORTS/ios/VCPortTests/WrongEntryTests.swift" ]; then
+	ios_only="$ios_only -only-testing:VCPortTests/WrongEntryTests"
+fi
+if [ -f "$PORTS/ios/VCPortTests/FsWriteOrderTests.swift" ]; then
+	ios_only="$ios_only -only-testing:VCPortTests/FsWriteOrderTests"
+fi
+if [ -f "$PORTS/ios/VCPortTests/PlaintextLeakTests.swift" ]; then
+	ios_only="$ios_only -only-testing:VCPortTests/PlaintextLeakTests"
+fi
+if [ -f "$PORTS/ios/VCPortTests/PimTests.swift" ]; then
+	ios_only="$ios_only -only-testing:VCPortTests/PimTests"
+fi
 
 pick_ios_udid() {
 	xcrun simctl list devices available 2>/dev/null | awk '

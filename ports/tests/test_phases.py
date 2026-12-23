@@ -66,7 +66,9 @@ class Phase3FatFolderTests(unittest.TestCase):
         self.assertIn("VC_LIST_UI_MAX", header)
         self.assertIn("vc_list_dir_from", header)
         self.assertNotIn("VcDirEntry entries[128]", mobile)
-        self.assertIn("32768", mobile)
+        # Path lookup reads the whole directory (FAT limit 65536 entries)
+        # and refuses one it cannot read whole (#50 #70).
+        self.assertIn("VC_FAT_DIR_MAX = 65536 * 32", mobile)
         self.assertIn('strcmp (out, "..")', mobile)
 
     def test_volume_fixture_covers_folders(self) -> None:
@@ -134,7 +136,7 @@ class Phase3FatFolderTests(unittest.TestCase):
         self.assertNotIn('Button("Dismount") { closeVolume() }', ios)
         self.assertIn("wipeSessionFiles()", ios)
         self.assertIn("createPasswordState.value = \"\"", android)
-        self.assertIn("FossConfig.enableBiometrics", ios)
+        self.assertNotIn("enableBiometrics", ios)
         self.assertIn("!truncated!", android)
         self.assertIn("Load more", android)
         self.assertIn("listDir", ios)
@@ -304,7 +306,7 @@ class Phase5IosTests(unittest.TestCase):
         self.assertIn("outcome == .failed", save)
         self.assertIn("NSFileCoordinator", sync)
         # Header changes reach the picked file, not only the app copy.
-        self.assertIn("saveHeaderChangeToPicked(success)", view)
+        self.assertIn("commitHeaderToPicked(rc, cache: cache, picked: picked)", view)
         # #71: originals are deleted only after the container is saved.
         imp = view.split("func importFromDevice")[1].split("func copySelectedToDevice")[0]
         self.assertLess(imp.index("autoSaveSaveWarning"), imp.index("removeItem(at: url)"))

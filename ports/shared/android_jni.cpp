@@ -413,6 +413,21 @@ Java_dev_shivampingale_vcport_NativeBridge_exportFile(
 	return vc_export_file(reinterpret_cast<VcVolume *>(handle), cName.c_str(), cDest.c_str());
 }
 
+/* Preview export: refused before the file is created when it is over
+ * maxBytes (#29). */
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_exportFileMax(
+	JNIEnv *env, jobject, jlong handle, jstring name, jstring dest, jlong maxBytes)
+{
+	if (!jni_live_handle(handle) || !name || !dest || maxBytes < 0)
+		return VC_ERR_ARGUMENT;
+	std::string cName, cDest;
+	if (jni_copy_utf(env, name, cName) != VC_OK || jni_copy_utf(env, dest, cDest) != VC_OK)
+		return VC_ERR_ARGUMENT;
+	return vc_export_file_max(reinterpret_cast<VcVolume *>(handle), cName.c_str(), cDest.c_str(),
+		(uint64_t) maxBytes);
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_dev_shivampingale_vcport_NativeBridge_importFile(
 	JNIEnv *env, jobject, jlong handle, jstring destDir, jstring src, jstring destName)
@@ -788,6 +803,31 @@ extern "C" JNIEXPORT jint JNICALL
 Java_dev_shivampingale_vcport_NativeBridge_autoTest(JNIEnv *, jobject)
 {
 	return vc_auto_test();
+}
+
+/* [platformProbe, hwSupported, mode, topByteIgnore, stackTaggingBuild];
+ * mode is VC_MEMTAG_* (-1 unknown, 0 off, 1 sync, 2 async, 3 asymm). */
+extern "C" JNIEXPORT jintArray JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_memtagStatus(JNIEnv *env, jobject)
+{
+	VcMemtagStatus s;
+	if (vc_memtag_status(&s) != VC_OK)
+		return nullptr;
+	jint vals[5] = { s.platform_probe, s.hw_supported, s.mode, s.top_byte_ignore, s.stack_tagging_build };
+	jintArray out = env->NewIntArray(5);
+	if (!out)
+		return nullptr;
+	env->SetIntArrayRegion(out, 0, 5, vals);
+	return out;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_memtagStatusText(JNIEnv *env, jobject)
+{
+	char buf[256];
+	if (vc_memtag_status_text(buf, sizeof(buf)) != VC_OK)
+		return jni_new_string(env, "Memory tagging: status check failed.");
+	return jni_new_string(env, buf);
 }
 
 extern "C" JNIEXPORT void JNICALL

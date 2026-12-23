@@ -10,7 +10,7 @@ Kotlin / Jetpack Compose client. File roles: [docs/CODE-MAP.md](../docs/CODE-MAP
 - System share sheet for decrypted files inside a volume, and **Share encrypted file** to send `.hc` / `.tc` / `.vera` as-is (no unlock)
 - In-memory password generator that never saves history
 - Incoming share / open: other apps can send a file into VC Port
-- Fingerprint / face extra: **off** (foss and github). Harden USB + preview first.
+- Fingerprint / face unlock: **shelved**. The code is not in the app.
 
 FOSS production flavor (no `INTERNET` permission, no Play libraries):
 

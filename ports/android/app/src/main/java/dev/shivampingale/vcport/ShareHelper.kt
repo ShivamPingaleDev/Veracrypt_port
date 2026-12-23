@@ -25,7 +25,9 @@ object ShareHelper {
     }
 
     fun safeName(name: String): String {
-        return name.replace(Regex("[\\\\/\\x00]+"), "_").ifEmpty { "file" }
+        // #35: "." and ".." would name the folder itself or its parent.
+        val flat = name.replace(Regex("[\\\\/\\x00]+"), "_")
+        return if (flat.isEmpty() || flat == "." || flat == "..") "file" else flat
     }
 
     fun mimeFor(name: String): String {
@@ -113,20 +115,69 @@ object ShareHelper {
         }
     }
 
-    fun copyIncoming(context: Context, uri: Uri, nameHint: String?): File? {
+    fun copyIncoming(context: Context, uri: Uri, nameHint: String?): File? =
+        copyIncomingBounded(context, uri, nameHint).first
+
+    /**
+     * Any app can send us a link. Opened in this process, a file:// link or
+     * one to our own providers would read VC Port's private files, so only
+     * another app's content:// link is accepted. The authority may carry a
+     * "user@" prefix; compare what follows it.
+     */
+    fun isForeignContent(packageName: String, scheme: String?, authority: String?): Boolean {
+        if (!scheme.equals("content", ignoreCase = true)) return false
+        val host = authority?.substringAfterLast('@')?.lowercase().orEmpty()
+        val own = packageName.lowercase()
+        return host.isNotEmpty() && host != own && !host.startsWith("$own.")
+    }
+
+    /**
+     * #15: the exported SEND / VIEW path. Declared size and free space are
+     * checked first, the copy stops at [IncomingCopy.budget], every arrival
+     * gets its own folder (no name clash with an earlier one), and a refused
+     * or failed copy leaves nothing behind.
+     */
+    fun copyIncomingBounded(
+        context: Context,
+        uri: Uri,
+        nameHint: String?,
+        allowOwnFiles: Boolean = false,
+    ): Pair<File?, IncomingCopy.Outcome> {
+        if (!allowOwnFiles && !isForeignContent(context.packageName, uri.scheme, uri.authority)) {
+            return null to IncomingCopy.Outcome.FAILED
+        }
         val resolver = context.contentResolver
-        val queried = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) cursor.getString(idx) else null
-            } else null
+        var queried: String? = null
+        var declared: Long? = null
+        try {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val n = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (n >= 0) queried = cursor.getString(n)
+                    val s = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (s >= 0 && !cursor.isNull(s)) declared = cursor.getLong(s).takeIf { it >= 0 }
+                }
+            }
+        } catch (_: Exception) {
         }
         val name = safeName(nameHint ?: queried ?: uri.lastPathSegment ?: "incoming.bin")
-        val dest = File(inboxDir(context), name)
-        resolver.openInputStream(uri)?.use { input ->
-            dest.outputStream().use { output -> input.copyTo(output) }
-        } ?: return null
-        return dest
+        val inbox = inboxDir(context)
+        val limit = IncomingCopy.budget(inbox.usableSpace)
+        if (declared != null && declared!! > limit) return null to IncomingCopy.Outcome.TOO_LARGE
+        val slot = File(inbox, "in-" + java.util.UUID.randomUUID().toString()).apply { mkdirs() }
+        val dest = File(slot, name)
+        val outcome = try {
+            resolver.openInputStream(uri)?.use { input ->
+                IncomingCopy.copy(input, declared, limit, dest)
+            } ?: IncomingCopy.Outcome.FAILED
+        } catch (_: Exception) {
+            IncomingCopy.Outcome.FAILED
+        }
+        if (outcome != IncomingCopy.Outcome.OK) {
+            Hardening.wipeFile(slot)
+            return null to outcome
+        }
+        return dest to outcome
     }
 
     fun sanitizeDisguiseName(raw: String): String {

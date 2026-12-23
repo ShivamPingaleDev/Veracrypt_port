@@ -109,13 +109,11 @@ extension ContentView {
                     HStack(spacing: 4) {
                         if !dirPath.isEmpty {
                             Button("Up") {
-                                dirPath = parentDir(dirPath)
-                                reloadDir()
+                                navigate(to: parentDir(dirPath))
                             }
                         }
                         Button("/") {
-                            dirPath = ""
-                            reloadDir()
+                            navigate(to: "")
                         }
                         .disabled(dirPath.isEmpty)
                         ForEach(Array(dirPath.split(separator: "/").map(String.init).enumerated()), id: \.offset) { index, part in
@@ -123,8 +121,7 @@ extension ContentView {
                                 Text("›")
                                     .foregroundStyle(.secondary)
                                 Button(part) {
-                                    dirPath = dirPath.split(separator: "/").map(String.init).prefix(index + 1).joined(separator: "/")
-                                    reloadDir()
+                                    navigate(to: dirPath.split(separator: "/").map(String.init).prefix(index + 1).joined(separator: "/"))
                                 }
                                 .disabled(index == dirPath.split(separator: "/").count - 1)
                             }
@@ -135,9 +132,7 @@ extension ContentView {
                 ForEach(entries) { entry in
                     Button {
                         if entry.isDir {
-                            dirPath = joinDir(dirPath, entry.name)
-                            selectedNames = []
-                            reloadDir()
+                            openFolder(entry.name)
                         } else if selectedNames.contains(entry.name) {
                             hashResult = ""
                             selectedNames.remove(entry.name)

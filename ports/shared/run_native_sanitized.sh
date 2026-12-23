@@ -7,8 +7,11 @@
 #   ports/shared/run_native_sanitized.sh vc_volume_test   # one test only
 #
 # Tests: vc_crypto_safety_test, vc_volume_test, vc_lifecycle_test,
-# vc_otg_usb_test (CMake), the wrap test, and the crypto-safety script
-# (which also compiles android_jni.cpp against the host JNI shim).
+# vc_otg_usb_test, vc_header_commit_test, vc_header_matrix_test, vc_fs_faults_test, vc_security_test,
+# vc_hostile_meta_test, vc_memtag_test
+# (CMake), the wrap test, the crypto-safety script (which also compiles
+# android_jni.cpp against the host JNI shim), and the oracle cross-check
+# (run_oracle_test.sh, needs python3 cryptography>=44).
 #
 # -fno-sanitize=alignment: upstream VeraCrypt src/ (VolumeHeader.cpp,
 # EncryptionTest.cpp) reads and writes uint64 at unaligned offsets. That is
@@ -42,21 +45,56 @@ export UBSAN_OPTIONS="${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1}"
 export VC_ASAN=1
 export VC_LEAK_DIR="${VC_LEAK_DIR:-$WORK/logs}"
 
-CMAKE_TESTS="vc_crypto_safety_test vc_volume_test vc_lifecycle_test vc_otg_usb_test"
+CMAKE_TESTS="vc_crypto_safety_test vc_volume_test vc_lifecycle_test vc_otg_usb_test vc_header_commit_test vc_header_matrix_test vc_fs_faults_test vc_security_test vc_hostile_meta_test vc_memtag_test"
 ONLY="${1:-}"
 
-cmake -S "$SHARED" -B "$WORK/cmake" -DVC_SRC="$SRC" \
-	-DCMAKE_BUILD_TYPE=RelWithDebInfo \
-	-DCMAKE_C_FLAGS="$SAN" -DCMAKE_CXX_FLAGS="$SAN" \
-	-DCMAKE_EXE_LINKER_FLAGS="$SAN"
-
 JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+# With no test named, build everything once, then run each test as its own
+# child of this script, a few at a time. One after another they no longer fit
+# in the CI time limit. VC_SAN_PREBUILT stops a child building again.
+if [ -z "${VC_SAN_PREBUILT:-}" ]; then
+	cmake -S "$SHARED" -B "$WORK/cmake" -DVC_SRC="$SRC" \
+		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DCMAKE_C_FLAGS="$SAN" -DCMAKE_CXX_FLAGS="$SAN" \
+		-DCMAKE_EXE_LINKER_FLAGS="$SAN"
+fi
+
+if [ -z "$ONLY" ]; then
+	ALL="$CMAKE_TESTS wrap crypto_safety_script oracle"
+	# shellcheck disable=SC2086
+	cmake --build "$WORK/cmake" --target $CMAKE_TESTS vc_oracle_peer -j "$JOBS"
+	RES="$WORK/results"
+	rm -rf "$RES"
+	mkdir -p "$RES"
+	export RES VC_SAN_PREBUILT=1 VC_SAN_BUILD="$WORK"
+	# shellcheck disable=SC2086
+	printf '%s\n' $ALL | xargs -P "$JOBS" -I{} sh -c '
+		rc=0
+		"$1" "$2" > "$RES/$2.log" 2>&1 || rc=$?
+		echo "$rc" > "$RES/$2.rc"
+		echo "finished $2: exit $rc"' _ "$SHARED/run_native_sanitized.sh" {}
+	failed=""
+	for t in $ALL; do
+		cat "$RES/$t.log" 2>/dev/null || true
+		if [ "$(cat "$RES/$t.rc" 2>/dev/null)" != 0 ]; then
+			echo "FAIL  $t"
+			failed="$failed $t"
+		fi
+	done
+	if [ -n "$failed" ]; then
+		echo "FAILED:$failed"
+		exit 1
+	fi
+	echo "All sanitized native tests passed."
+	exit 0
+fi
+
 failed=""
 for t in $CMAKE_TESTS; do
 	if [ -n "$ONLY" ] && [ "$ONLY" != "$t" ]; then
 		continue
 	fi
-	cmake --build "$WORK/cmake" --target "$t" -j "$JOBS"
+	[ -n "${VC_SAN_PREBUILT:-}" ] || cmake --build "$WORK/cmake" --target "$t" -j "$JOBS"
 	echo "::group::$t"
 	if "$SHARED/leak_report.sh" "$WORK/cmake/$t"; then
 		echo "::endgroup::"
@@ -92,9 +130,22 @@ if [ -z "$ONLY" ] || [ "$ONLY" = "crypto_safety_script" ]; then
 	fi
 fi
 
+if [ -z "$ONLY" ] || [ "$ONLY" = "oracle" ]; then
+	[ -n "${VC_SAN_PREBUILT:-}" ] || cmake --build "$WORK/cmake" --target vc_oracle_peer -j "$JOBS"
+	echo "::group::oracle"
+	if VC_PEER="$WORK/cmake/vc_oracle_peer" "$SHARED/run_oracle_test.sh"; then
+		echo "::endgroup::"
+		echo "PASS  oracle"
+	else
+		echo "::endgroup::"
+		echo "FAIL  oracle"
+		failed="$failed oracle"
+	fi
+fi
+
 if [ -n "$failed" ]; then
 	echo "Sanitized native tests failed:$failed" >&2
 	echo "Logs: $VC_LEAK_DIR" >&2
 	exit 1
 fi
-echo "All sanitized native tests passed."
+[ -n "${VC_SAN_PREBUILT:-}" ] || echo "All sanitized native tests passed."

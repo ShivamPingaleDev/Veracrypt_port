@@ -38,6 +38,25 @@ object SensitiveClipboard {
         clearNow(clipboard)
     }
 
+    /** True while a password this app copied may still be on the clipboard. */
+    fun holdsOwn(): Boolean = clearToken != null
+
+    /**
+     * Dismount, idle, screen lock and Wipe cached passwords (#60): clear the
+     * generated password now instead of waiting for the 30-second timer.
+     * Only our own item: if the timer already fired, the clipboard holds
+     * something else and is left alone. Home keeps it (dismountOnLeave does
+     * not call this) so the password can still be pasted into Notes.
+     */
+    fun forgetOwn(context: Context) {
+        if (clearToken == null) return
+        try {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clearNow(clipboard)
+        } catch (_: Exception) {
+        }
+    }
+
     fun setScreenshotBlocked(window: Window, blocked: Boolean) {
         if (blocked) {
             window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)

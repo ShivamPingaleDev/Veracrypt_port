@@ -44,6 +44,7 @@ struct MockJniRef
 	std::string utf;
 	std::vector<MockJniRef *> items;
 	std::vector<jbyte> bytes;
+	std::vector<jint> ints;
 };
 
 typedef MockJniRef *jobject;
@@ -51,6 +52,7 @@ typedef MockJniRef *jstring;
 typedef MockJniRef *jclass;
 typedef MockJniRef *jobjectArray;
 typedef MockJniRef *jbyteArray;
+typedef MockJniRef *jintArray;
 typedef MockJniRef *jarray;
 typedef struct _jmethodID *jmethodID;
 
@@ -175,6 +177,22 @@ struct JNIEnv
 
 	void GetByteArrayRegion(jbyteArray, jsize, jsize, jbyte *) {}
 	void SetByteArrayRegion(jbyteArray, jsize, jsize, const jbyte *) {}
+
+	jintArray NewIntArray(jsize n)
+	{
+		MockJniRef *a = new MockJniRef();
+		a->kind = MockJniRef::BYTEARR;
+		a->ints.assign((size_t) (n > 0 ? n : 0), 0);
+		return a;
+	}
+
+	void SetIntArrayRegion(jintArray arr, jsize start, jsize len, const jint *buf)
+	{
+		if (!arr || start < 0 || len < 0 || (size_t) start + (size_t) len > arr->ints.size())
+			return;
+		for (jsize i = 0; i < len; ++i)
+			arr->ints[(size_t) start + (size_t) i] = buf[i];
+	}
 	jboolean ExceptionCheck() { return JNI_FALSE; }
 	void ExceptionClear() {}
 

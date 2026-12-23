@@ -43,9 +43,17 @@ open VCPort.xcodeproj
    - Or sideload `VCPort-*-unsigned-preview.ipa` with **AltStore / SideStore**, which signs it with **your** Apple ID.
    - Trust the developer cert under Settings → General → VPN & Device Management.
    - A signature you create will not install on someone else’s phone. AltStore `downloadURL` stays empty until a signed IPA exists.
-5. The target already includes `PrivacyInfo.xcprivacy`, Keychain entitlements, and `ITSAppUsesNonExemptEncryption=true`. Fingerprint / Face ID extra is off (`VCPortEnableBiometrics` false). `experimental-biometrics` is **stale**.
+5. The target already includes `PrivacyInfo.xcprivacy`, Keychain entitlements, and `ITSAppUsesNonExemptEncryption=true`. Fingerprint / Face ID unlock is shelved. `experimental-biometrics` is **stale**.
 
 `VCPortEnableUpdateCheck` in `Info.plist` is **false**. The app does not use the network. `experimental-biometrics` (which had live Check for updates) is **stale**.
+
+## Memory tagging (iPhone 17 / A19 and later)
+
+> **Warning: not tested on real hardware.** The developer has no iPhone or iPad with an A19 chip or later. The code is checked on a Pixel with Arm memory tagging and in emulation, and the iPhone build and its entitlements are checked, but nobody has run it on an iPhone that supports tagging. Please report what you see.
+
+A copy you sign in Xcode (26.4 or later) asks for Apple Enhanced Security with hardware memory tagging in **soft mode**: a memory error writes a crash report and the app keeps running. Older iPhones ignore it. The unsigned IPA for AltStore / SideStore does **not** have it, because an unsigned build carries no entitlements.
+
+If your Apple ID can't sign it, the two lines that turn it off are in `Signing.xcconfig`.
 
 ## AltStore / SideStore
 
@@ -62,7 +70,7 @@ Not required for FOSS. If you submit:
 
 ## Features
 
-Unlock with any combination of **text password**, **keyfiles**, and **PIM**. Mount options: backup header, read-only, TrueCrypt Mode, and hidden-volume protection. Fingerprint / Face ID extra is off. `experimental-biometrics` is **stale**.
+Unlock with any combination of **text password**, **keyfiles**, and **PIM**. Mount options: backup header, read-only, TrueCrypt Mode, and hidden-volume protection. Fingerprint / Face ID unlock is shelved. `experimental-biometrics` is **stale**.
 
 Tap **Share encrypted file** to send `.hc` / `.tc` / `.vera` as-is (no password). The password generator never writes history. Tap **Share decrypted** on selected files to extract them from an opened FAT folder and present the system share sheet. **Copy from device** / **Copy to device** (and Move) transfer one or several files through the system Files picker; Move from the device says so if the original cannot be deleted. Several containers can stay mounted in one session (up to 8); **Copy to volume** / **Move to volume** send selected files into another mounted container. **New folder**, **Rename**, **Delete**, **Properties**, and **Wipe free space** work inside the open FAT volume. **View in app** previews one decrypted file inside VC Port (image, text, PDF, audio, video); it does not open VLC or Files.app. USB on iPhone is a **file on the stick** via Files. See OTG Master. Whole-disk USB Open is Android-only.
 

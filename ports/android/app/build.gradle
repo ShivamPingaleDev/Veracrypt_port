@@ -44,14 +44,12 @@ android {
         foss {
             dimension 'distribution'
             buildConfigField 'boolean', 'ENABLE_UPDATE_CHECK', 'false'
-            buildConfigField 'boolean', 'ENABLE_BIOMETRIC', 'false'
             buildConfigField 'boolean', 'ENABLE_OTG_DISK', 'true'
             buildConfigField 'boolean', 'ENABLE_IN_APP_PREVIEW', 'true'
         }
         github {
             dimension 'distribution'
             buildConfigField 'boolean', 'ENABLE_UPDATE_CHECK', 'false'
-            buildConfigField 'boolean', 'ENABLE_BIOMETRIC', 'false'
             buildConfigField 'boolean', 'ENABLE_OTG_DISK', 'true'
             buildConfigField 'boolean', 'ENABLE_IN_APP_PREVIEW', 'true'
         }
@@ -80,6 +78,25 @@ android {
             // merged into release, so the phone APK would keep x86 copies.
             ndk {
                 abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
+            }
+        }
+        // Arm MTE stack + heap instrumentation (NDK "Arm Memory Tagging
+        // Extension" guide; ports/docs/mte/). Debug only, never published:
+        // the native library runs only on MTE phones (Pixel 8 and later),
+        // other phones crash on the first tagging instruction. Same app id
+        // as debug (the contract tests forbid id suffixes), so it replaces it.
+        //   ./gradlew :app:assembleFossMemtag
+        memtag {
+            initWith debug
+            matchingFallbacks = ['debug']
+            ndk {
+                abiFilters.clear()
+                abiFilters 'arm64-v8a'
+            }
+            externalNativeBuild {
+                cmake {
+                    arguments '-DVC_PORT_MEMTAG_STACK=ON'
+                }
             }
         }
     }
@@ -144,10 +161,11 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'androidx.fragment:fragment-ktx:1.8.2'
     implementation 'androidx.documentfile:documentfile:1.0.1'
-    implementation 'androidx.biometric:biometric:1.1.0'
     androidTestImplementation platform('androidx.compose:compose-bom:2024.06.00')
     androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
     debugImplementation 'androidx.compose.ui:ui-test-manifest'
+    // Compose pulls in an Espresso that calls a method Android 17 removed.
+    androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
     androidTestImplementation 'androidx.test:runner:1.6.2'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
     androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0'

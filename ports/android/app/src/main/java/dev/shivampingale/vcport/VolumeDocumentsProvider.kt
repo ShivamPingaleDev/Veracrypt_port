@@ -87,7 +87,9 @@ class VolumeDocumentsProvider : DocumentsProvider() {
         val listed = NativeBridge.listDir(handle, path.ifEmpty { "/" })
         for (line in listed) {
             val e = parseLine(line) ?: continue
-            if (e.first == "." || e.first == "..") continue
+            // #74 #35: a crafted name holding "/", "\\" or ".." is not offered to
+            // other apps; its document id would name a different entry.
+            if (!EntryName.isSafe(e.first)) continue
             addDoc(cursor, cols, docId(rootId, join(path, e.first)), e.first, e.second, e.third)
         }
         return cursor
@@ -103,10 +105,30 @@ class VolumeDocumentsProvider : DocumentsProvider() {
         if (path.isEmpty()) throw IllegalArgumentException("folder")
         val ctx = context ?: throw IllegalStateException("provider")
         val dest = File(ctx.cacheDir, "share").apply { mkdirs() }
-        val out = File(dest, ShareHelper.sanitizeDisguiseName(path.substringAfterLast('/')))
-        val rc = NativeBridge.exportFile(handle, path, out.absolutePath)
-        if (rc != 0 || !out.isFile) throw IllegalStateException("export $rc")
-        return ParcelFileDescriptor.open(out, ParcelFileDescriptor.MODE_READ_ONLY)
+        // #28: one fresh random name per open. The name used to be the
+        // basename, so notes.txt from two folders shared one cache file and
+        // the second open truncated it under the first reader. The display
+        // name comes from queryDocument, not from this file.
+        val out = ProviderTemp.newFile(dest)
+        val rc = try {
+            NativeBridge.exportFile(handle, path, out.absolutePath)
+        } catch (_: Throwable) {
+            -1
+        }
+        if (rc != 0 || !out.isFile) {
+            Hardening.wipeFile(out)
+            throw FileNotFoundException("export $rc")
+        }
+        return try {
+            // Wipe this exact file (overwrite, then delete) once the reader
+            // closes its descriptor. Panic and lock still wipe all of share/.
+            ParcelFileDescriptor.open(out, ParcelFileDescriptor.MODE_READ_ONLY, ProviderTemp.handler) {
+                Hardening.wipeFile(out)
+            }
+        } catch (e: Throwable) {
+            Hardening.wipeFile(out)
+            throw FileNotFoundException("open ${e.javaClass.simpleName}")
+        }
     }
 
     override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
@@ -168,7 +190,7 @@ class VolumeDocumentsProvider : DocumentsProvider() {
         val colon = documentId.indexOf(':')
         if (colon <= 0) return null
         val path = documentId.substring(colon + 1)
-        if (path.isNotEmpty() && path.split('/').any { it.isEmpty() || it == "." || it == ".." }) return null
+        if (path.isNotEmpty() && path.split('/').any { !EntryName.isSafe(it) }) return null
         return documentId.substring(0, colon) to path
     }
 
@@ -182,8 +204,7 @@ class VolumeDocumentsProvider : DocumentsProvider() {
     }
 
     private fun parseLine(line: String): Triple<String, Boolean, Long>? {
-        val parts = line.split('\t')
-        if (parts.isEmpty() || parts[0].isEmpty()) return null
+        val parts = EntryName.splitListing(line) ?: return null
         if (parts[0] == "!error!" || parts[0] == "!truncated!") return null
         return Triple(parts[0], parts.getOrNull(1) == "1", parts.getOrNull(2)?.toLongOrNull() ?: 0L)
     }
@@ -231,5 +252,25 @@ object OtgMountShare {
     fun notify(context: android.content.Context) {
         val uri = DocumentsContract.buildRootsUri("${context.packageName}.documents")
         context.contentResolver.notifyChange(uri, null)
+    }
+}
+
+/** Provider export temps: random names, wiped on a background looper (#28). */
+internal object ProviderTemp {
+    private val random = SecureRandom()
+    private val thread = android.os.HandlerThread("vc-provider-wipe").apply { start() }
+    val handler = android.os.Handler(thread.looper)
+
+    fun newName(): String {
+        val b = ByteArray(16)
+        random.nextBytes(b)
+        return "prov-" + b.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+    }
+
+    fun newFile(dir: File): File {
+        while (true) {
+            val f = File(dir, newName())
+            if (f.createNewFile()) return f
+        }
     }
 }

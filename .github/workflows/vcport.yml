@@ -65,6 +65,13 @@ jobs:
       - name: Install CMake (macOS)
         if: runner.os == 'macOS'
         run: command -v cmake || brew install cmake
+      # The oracle cross-check (run_oracle_test.sh) re-implements VeraCrypt
+      # headers, XTS and the wrap format with OpenSSL via `cryptography`.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the independent crypto oracle's dependency
+        run: python3 -m pip install 'cryptography>=44'
       - name: Build and run native tests under ASan/UBSan
         env:
           CC: ${{ matrix.cc }}

@@ -2,6 +2,15 @@
 
 Release notes by version. The git commit list from Veracrypt_port is in [HISTORY.md](HISTORY.md).
 
+## Unreleased
+
+- Android: links and shares from other apps can no longer make VC Port open its own private files.
+- Android: native libraries load on phones with 16 KB memory pages.
+- Full format uses every core for slow ciphers and one for AES, which was fastest on a Pixel 10a.
+- iPhone: a copy signed in Xcode asks for Apple memory tagging in soft mode (iPhone 17 / A19 and later). **Not tested on real hardware: the developer has none.** The unsigned IPA does not have it.
+- Fingerprint and face unlock are shelved. They were already off in every build; the code is removed and old saved keys are still erased.
+- Tests: every cipher goes through every header change, and a header change is killed at each write step.
+
 ## 0.3.17
 
 Alpha. Same `applicationId` as 0.3.16; this install replaces the old one. Not 1.0, not a store build.
