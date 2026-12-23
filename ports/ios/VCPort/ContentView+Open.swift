@@ -16,11 +16,6 @@ extension ContentView {
                 Text("USB/OTG: pick a file on the stick in Files, then Open. See OTG Master. Whole-disk Open is not on iPhone.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if FossConfig.enableBiometrics {
-                    Text("Face ID extra is on. A compelled face still wins. Turn VCPortEnableBiometrics off for the non-biometric IPA.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
                 if let url = containerURL {
                     Text("Selected: \(url.lastPathComponent)")
                     if isTemporaryContainer(url) {

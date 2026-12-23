@@ -404,7 +404,6 @@ class MainActivity : AppCompatActivity() {
                 var keyfileGenCount by keyfileGenCountState
                 var containerLabel by containerLabelState
                 var useTextPassword by remember { mutableStateOf(true) }
-                var useBiometric by remember { mutableStateOf(false) }
                 var shareWithFiles by remember { mutableStateOf(OtgMountShare.shareWithFiles) }
                 var otgDevices by otgDevicesState
                 var usbPromptOpen by usbPromptOpenState
@@ -1074,36 +1073,6 @@ class MainActivity : AppCompatActivity() {
                                     onAddKeyfiles = {
                                         holdLockForPicker()
                                         keyfilePicker.launch(arrayOf("*/*"))
-                                    },
-                                    biometricSlot = {
-                                        if (BuildConfig.ENABLE_BIOMETRIC) {
-                                            val vault = BiometricVault(this@MainActivity)
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Checkbox(useBiometric, { useBiometric = it }, enabled = !busy)
-                                                Text(if (useBiometric) "On — extra keyfile mixed when opening" else "Fingerprint / face extra (off)")
-                                            }
-                                            VcHint("A compelled fingerprint still wins. GitHub flavor only. foss has no biometrics.")
-                                            OutlinedButton(
-                                                onClick = {
-                                                    if (path.isEmpty()) {
-                                                        status = "Choose a container or USB partition first."
-                                                        return@OutlinedButton
-                                                    }
-                                                    vault.load(this@MainActivity, path) { bundle ->
-                                                        if (bundle == null) {
-                                                            status = "Fingerprint unlock cancelled."
-                                                            return@load
-                                                        }
-                                                        password = bundle.password
-                                                        pim = bundle.pim.toString()
-                                                        useBiometric = bundle.hasBiometric()
-                                                        status = "Filled from fingerprint. Then tap Open volume."
-                                                    }
-                                                },
-                                                enabled = !busy,
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) { Text("Unlock with fingerprint / face") }
-                                        }
                                     },
                                     useBackupHeader = useBackupHeader,
                                     onBackupHeader = { useBackupHeader = it },

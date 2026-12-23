@@ -136,7 +136,7 @@ class Phase3FatFolderTests(unittest.TestCase):
         self.assertNotIn('Button("Dismount") { closeVolume() }', ios)
         self.assertIn("wipeSessionFiles()", ios)
         self.assertIn("createPasswordState.value = \"\"", android)
-        self.assertIn("FossConfig.enableBiometrics", ios)
+        self.assertNotIn("enableBiometrics", ios)
         self.assertIn("!truncated!", android)
         self.assertIn("Load more", android)
         self.assertIn("listDir", ios)

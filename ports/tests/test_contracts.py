@@ -465,14 +465,16 @@ class AndroidHighThreatTests(unittest.TestCase):
             self.assertNotIn("Save extra keyfile for a computer", blob)
             self.assertNotIn("How it works:", blob)
             self.assertNotIn("Create phone-unlock keyfile", blob)
-        self.assertIn("Unlock with fingerprint / face", main)
-        self.assertIn("BuildConfig.ENABLE_BIOMETRIC", main)
+        self.assertNotIn("Unlock with fingerprint / face", main)
+        self.assertNotIn("BiometricVault", main)
         self.assertNotIn("Unlock with Face ID", view)
         self.assertIn("copyOwned", read("ports/android/app/src/main/java/dev/shivampingale/vcport/UnlockFactors.kt"))
-        self.assertTrue(
+        # Fingerprint unlock is shelved; only the leftover cleanup remains.
+        self.assertFalse(
             (PORTS / "android/app/src/main/java/dev/shivampingale/vcport/BiometricVault.kt").exists()
         )
-        self.assertTrue((PORTS / "ios/VCPort/BiometricStore.swift").exists())
+        self.assertNotIn("LocalAuthentication", read("ports/ios/VCPort/BiometricStore.swift"))
+        self.assertNotIn("NSFaceIDUsageDescription", read("ports/ios/VCPort/Info.plist"))
 
     def test_backup_excludes_everything(self) -> None:
         backup = read("ports/android/app/src/main/res/xml/backup_rules.xml")
@@ -772,9 +774,8 @@ class AndroidHighThreatTests(unittest.TestCase):
         self.assertIn("VolumeDocumentsProvider", github)
         self.assertNotIn("USE_BIOMETRIC", foss)
         self.assertNotIn("USE_BIOMETRIC", github)
-        self.assertIn("ENABLE_BIOMETRIC', 'false'", gradle)
-        self.assertNotIn("ENABLE_BIOMETRIC', 'true'", gradle)
-        self.assertIn("androidx.biometric", gradle)
+        self.assertNotIn("ENABLE_BIOMETRIC", gradle)
+        self.assertNotIn("androidx.biometric", gradle)
         self.assertIn("Nothing auto-mounts", main)
         self.assertIn("ENABLE_OTG_DISK", gradle)
         self.assertIn("OtgVolumePanel", main)

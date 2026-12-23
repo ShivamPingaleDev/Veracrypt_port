@@ -59,7 +59,6 @@ fun OpenVolumeForm(
     keyfileLabels: List<String>,
     onRemoveKeyfile: (Int) -> Unit,
     onAddKeyfiles: () -> Unit,
-    biometricSlot: @Composable () -> Unit,
     useBackupHeader: Boolean,
     onBackupHeader: (Boolean) -> Unit,
     readOnly: Boolean,
@@ -146,7 +145,6 @@ fun OpenVolumeForm(
                 enabled = !busy,
                 addTag = "add_keyfiles"
             )
-            biometricSlot()
             Text("Mount options", style = MaterialTheme.typography.titleSmall)
             OptionRow("Use backup header", "use_backup_header", useBackupHeader, busy, onBackupHeader)
             OptionRow("Read-only", "read_only", readOnly, busy, onReadOnly)

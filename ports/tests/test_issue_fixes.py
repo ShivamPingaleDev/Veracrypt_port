@@ -203,17 +203,10 @@ class MediumBundleSixTests(unittest.TestCase):
         self.assertIn("let fullFormat = createFullFormat || createHidden", read("ports/ios/VCPort/ContentView.swift"))
         self.assertIn("if (same_secret (*password, *hiddenPassword))", native)
 
-    def test_biometric_factors_follow_enrollment_and_wipe(self) -> None:
-        vault = read(KT + "BiometricVault.kt")
-        self.assertIn("spec.setInvalidatedByBiometricEnrollment(true)", vault)
-        self.assertNotIn("setInvalidatedByBiometricEnrollment(false)", vault)
-        self.assertNotIn("AUTH_DEVICE_CREDENTIAL", vault)
-        self.assertIn('KEY_ALIAS = "vc_port_volume_key_v3"', vault)
+    def test_old_biometric_factors_are_still_wiped(self) -> None:
+        """Fingerprint unlock is shelved, but older builds may have left keys."""
         self.assertIn('"vc_port_volume_key_v3"', read(KT + "Hardening.kt"))
         self.assertIn("Hardening.forgetDeviceUnlock(", read(KT + "ToolsPane.kt"))
-        store = read("ports/ios/VCPort/BiometricStore.swift")
-        self.assertIn(".biometryCurrentSet", store)
-        self.assertNotIn(".userPresence,", store)
         tools = read("ports/ios/VCPort/ContentView+Tools.swift")
         wipe = tools.split('Button("Wipe cached passwords")', 1)[1].split("}", 1)[0]
         self.assertIn("BiometricStore.deleteAll()", wipe)
