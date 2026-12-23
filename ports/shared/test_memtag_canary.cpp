@@ -83,6 +83,7 @@ static void use_after_realloc (void)
 }
 
 static int g_expect_code = 42;
+static int g_allow_sync = 0;
 
 static int run_case (const char *name, void (*fn) (void))
 {
@@ -110,7 +111,7 @@ static int run_case (const char *name, void (*fn) (void))
 		: code == 44 ? "SIGSEGV but not an MTE fault"
 		: code == 0 ? "NOT CAUGHT" : "child died another way";
 	printf ("  %-28s %s (child exit %d)\n", name, verdict, code);
-	return code == g_expect_code ? 0 : 1;
+	return code == g_expect_code || (g_allow_sync && code == 42) ? 0 : 1;
 }
 
 int main ()
@@ -125,9 +126,12 @@ int main ()
 		return (expect && *expect) ? 1 : 77;
 	}
 	/* VC_EXPECT_MTE=async: the environment promised async checking, so the
-	 * probe must say async and faults must arrive as SEGV_MTEAERR. Default
-	 * (or "sync"): sync mode, SEGV_MTESERR. */
-	if (expect && strcmp (expect, "async") == 0)
+	 * probe must say async and faults must arrive as SEGV_MTEAERR.
+	 * "asymm" also allows SEGV_MTESERR: a phone whose cores prefer asymm
+	 * (Pixel 10a) upgrades async, so reads fault at once and writes later.
+	 * Default (or "sync"): sync mode, SEGV_MTESERR. */
+	const int wantAsymm = expect && strcmp (expect, "asymm") == 0;
+	if (expect && (wantAsymm || strcmp (expect, "async") == 0))
 	{
 		if (s.mode != VC_MEMTAG_ASYNC)
 		{
@@ -135,6 +139,7 @@ int main ()
 			return 1;
 		}
 		g_expect_code = 43;
+		g_allow_sync = wantAsymm;
 	}
 	else if (expect && *expect && s.mode != VC_MEMTAG_SYNC)
 	{
