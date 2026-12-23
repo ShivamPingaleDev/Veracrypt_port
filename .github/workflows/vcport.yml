@@ -160,6 +160,19 @@ jobs:
           for ipa in ports/ios/build/VCPort-*-unsigned-preview.ipa; do
             ports/scripts/check-arm-accel.sh --ipa "$ipa"
           done
+      - name: Check IPA carries the app icon
+        run: |
+          for ipa in ports/ios/build/VCPort-*-unsigned-preview.ipa; do
+            dir=$(mktemp -d)
+            unzip -q "$ipa" -d "$dir"
+            app="$dir/Payload/VCPort.app"
+            for key in CFBundleIcons CFBundleIcons~ipad; do
+              name=$(/usr/libexec/PlistBuddy -c "Print :$key:CFBundlePrimaryIcon:CFBundleIconName" "$app/Info.plist")
+              test "$name" = AppIcon
+            done
+            xcrun assetutil --info "$app/Assets.car" | grep '"Name" : "AppIcon"'
+            ls -l "$app"/AppIcon*.png
+          done
       - name: Check IPA carries no test hooks (#16)
         run: |
           ports/scripts/check-release-test-hooks.sh --self-test

@@ -44,6 +44,7 @@ targets:
           - "**/*.md"
     settings:
       base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         HEADER_SEARCH_PATHS:
           - $(SRCROOT)/../shared
         LIBRARY_SEARCH_PATHS:
