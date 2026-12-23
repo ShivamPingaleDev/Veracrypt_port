@@ -74,7 +74,7 @@ class NewFeaturesUiWalkTest {
         rule.waitForIdle()
         rule.onNodeWithTag("volume_password").performScrollTo().performTextReplacement(pw)
         rule.onNodeWithTag("volume_pim").performScrollTo().performTextReplacement("1")
-        rule.onNodeWithTag("open_volume").performScrollTo().performClick()
+        rule.tapOpenVolume()
         waitStatus("Mounted in this app", 120_000)
     }
 
@@ -291,6 +291,7 @@ class NewFeaturesUiWalkTest {
             device.executeShellCommand("input keyevent KEYCODE_WAKEUP")
             device.executeShellCommand("wm dismiss-keyguard")
             Thread.sleep(1500)
+            waitForUnlockedPhone()
         }
         assertTrue(
             "screen off closed the volume: ${rule.activity.testingStatus()}",

@@ -75,7 +75,7 @@ class WrongEntryTest {
         rule.waitForIdle()
         rule.onNodeWithTag("volume_password").performScrollTo().performTextReplacement(pw)
         rule.onNodeWithTag("volume_pim").performScrollTo().performTextReplacement("1")
-        rule.onNodeWithTag("open_volume").performScrollTo().performClick()
+        rule.tapOpenVolume()
         waitUntil("mounted", 120_000) { rule.activity.testingStatus().contains("Mounted in this app", ignoreCase = true) }
     }
 

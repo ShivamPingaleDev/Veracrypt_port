@@ -59,7 +59,7 @@ class MoreCasesUiWalkTest {
     private fun typeAndOpen(pw: String) {
         rule.onNodeWithTag("volume_password").performScrollTo().performTextReplacement(pw)
         rule.onNodeWithTag("volume_pim").performScrollTo().performTextReplacement("1")
-        rule.onNodeWithTag("open_volume").performScrollTo().performClick()
+        rule.tapOpenVolume()
     }
 
     private fun openThroughUi(vol: File, pw: String) {
@@ -266,6 +266,33 @@ class MoreCasesUiWalkTest {
         waitStatus("Wrong password", 120_000)
         assertTrue(rule.activity.mountedVolumesState.value.isEmpty())
         typeAndOpen(pw)
+        waitStatus("Mounted in this app", 120_000)
+        assertEquals(1, rule.activity.mountedVolumesState.value.size)
+        dismount()
+    }
+
+    /** Every other walk test uses PIM 1. This is the full-strength unlock people really wait for. */
+    @Test
+    fun defaultPimThreeCipherUnlockCompletes() {
+        val dir = work("default-pim")
+        val pw = "default-pim-password"
+        val vol = File(dir, "full.hc")
+        NativeBridge.addEntropy(ByteArray(256) { (it * 13).toByte() })
+        assertEquals(
+            0,
+            NativeBridge.createVolume(
+                vol.absolutePath, pw, 0, 8L shl 20, "AES(Twofish(Serpent))", "HMAC-SHA-512",
+                emptyArray(), "", 0, 0L, emptyArray(), "FAT"
+            )
+        )
+        rule.activity.testingSkipSystemPickers = true
+        rule.onNodeWithTag("tab_volume").performClick()
+        rule.waitForIdle()
+        rule.activity.testingSelectContainer(vol)
+        rule.waitForIdle()
+        rule.onNodeWithTag("volume_password").performScrollTo().performTextReplacement(pw)
+        rule.onNodeWithTag("volume_pim").performScrollTo().performTextReplacement("")
+        rule.tapOpenVolume()
         waitStatus("Mounted in this app", 120_000)
         assertEquals(1, rule.activity.mountedVolumesState.value.size)
         dismount()

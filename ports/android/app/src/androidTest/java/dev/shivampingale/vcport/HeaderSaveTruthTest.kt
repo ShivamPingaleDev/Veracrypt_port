@@ -121,7 +121,7 @@ class HeaderSaveTruthTest {
 
     private fun openSelected(pw: String) {
         typePassword(pw)
-        rule.onNodeWithTag("open_volume").performScrollTo().performClick()
+        rule.tapOpenVolume()
         waitStatus("Mounted in this app", 120_000)
     }
 
