@@ -2473,9 +2473,21 @@ static const size_t kFillChunk = 4u * 1024u * 1024u;
  * costs battery and heat only while a full format runs. */
 static const size_t kFillMaxThreads = 8;
 
-static size_t format_fill_threads (void)
+/* AES on its own, with AES instructions: one core already encrypts faster
+ * than phone storage writes, and more threads only slow the writer down
+ * (Pixel 10a, 256 MiB: 1 thread 250 MiB/s, 2 235, 8 200). */
+static bool storage_limited_cipher (const VeraCrypt::EncryptionAlgorithm &ea)
+{
+	const CipherList &ciphers = ea.GetCiphers ();
+	return ciphers.size () == 1 && typeid (*ciphers.front ()) == typeid (CipherAES)
+		&& ciphers.front ()->IsHwSupportAvailable ();
+}
+
+static size_t format_fill_threads (const VeraCrypt::EncryptionAlgorithm &ea)
 {
 	const char *env = getenv ("VC_FORMAT_FILL_THREADS"); /* bench/test override */
+	if (!(env && env[0]) && storage_limited_cipher (ea))
+		return 1;
 	long n = env && env[0] ? strtol (env, nullptr, 10) : sysconf (_SC_NPROCESSORS_ONLN);
 	if (n < 1)
 		n = 1;
@@ -2565,7 +2577,7 @@ static int format_fill_data_area (VcVolume *volume, uint64_t dataBytes, uint64_t
 
 	/* bufs outlive pending, so an early return still joins the write
 	 * before its buffer is freed. */
-	const size_t fillThreads = format_fill_threads ();
+	const size_t fillThreads = format_fill_threads (*ea);
 	SecureBuffer buf0 (kFillChunk), buf1 (kFillChunk);
 	SecureBuffer *bufs[2] = { &buf0, &buf1 };
 	std::future <void> pending;
