@@ -33,7 +33,6 @@ case "$UNAME_M" in
 		CFLAGS="$CFLAGS -DCRYPTOPP_DISABLE_AESNI -DCRYPTOPP_DISABLE_SHANI"
 		;;
 esac
-INCLUDES="-I$SHARED -I$SRC -I$SRC/Crypto -I$SRC/Crypto/Argon2/include"
 
 if [ "$MODE" = "libfuzzer" ]; then
 	CXX="${FUZZ_CXX:-clang++}"
@@ -51,14 +50,14 @@ compile_c() {
 	src=$2
 	shift 2
 	# shellcheck disable=SC2086
-	$CC -c $CFLAGS $INCLUDES "$@" -o "$dest" "$src"
+	$CC -c $CFLAGS -I"$SHARED" -I"$SRC" -I"$SRC/Crypto" -I"$SRC/Crypto/Argon2/include" "$@" -o "$dest" "$src"
 }
 
 compile_cxx() {
 	dest=$1
 	src=$2
 	# shellcheck disable=SC2086
-	$CXX -std=c++14 -c $CFLAGS $INCLUDES -o "$dest" "$src"
+	$CXX -std=c++14 -c $CFLAGS -I"$SHARED" -I"$SRC" -I"$SRC/Crypto" -I"$SRC/Crypto/Argon2/include" -o "$dest" "$src"
 }
 
 compile_c "$OBJ/Aescrypt.o" "$SRC/Crypto/Aescrypt.c"

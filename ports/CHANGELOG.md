@@ -2,6 +2,30 @@
 
 Release notes by version. The git commit list from Veracrypt_port is in [HISTORY.md](HISTORY.md).
 
+## 0.3.18
+
+Alpha. Same `applicationId` as 0.3.17, but each GitHub APK is signed with its own debug certificate, so it does not install over 0.3.17. Copy your containers out to Files first, then uninstall 0.3.17: uninstalling deletes what is kept inside the app. Not 1.0, not a store build.
+
+- A container too big to copy into app storage now opens, read-only, straight from its own file. Tick Read-only before choosing one to skip the copy for any size. Nothing is written to the file, and its size and modified date stay as they were. If the file changes, is cut short or its drive is ejected while open, reads stop with an error. Saving to such a container is not supported yet, and header tools still need a full copy.
+- Android closes such a container when its drive is ejected.
+- A decrypted copy that fails part-way is zeroed and removed at once on both phones.
+- Tests: `ports/scripts/test_report.py` runs them and saves every result and measurement as files.
+- The Mounted tab shows the free space inside the open container, counted from its own FAT or exFAT bitmap.
+- An NTFS or ext container is named as unsupported instead of looking like a damaged FAT folder.
+- A FAT filesystem smaller than its container (after Volume Expander on a computer) is never written past its own last cluster.
+- Android: links and shares from other apps can no longer make VC Port open its own private files.
+- Android: native libraries load on phones with 16 KB memory pages.
+- Full format uses every core for slow ciphers and one for AES, which was fastest on a Pixel 10a.
+- iPhone: a copy signed in Xcode asks for Apple memory tagging in soft mode (iPhone 17 / A19 and later). **Not tested on real hardware: the developer has none.** The unsigned IPA does not have it.
+- Android USB sticks: a failed flush is no longer reported as saved, a stick whose card was changed is closed before anything reaches the new card, writes a stick loses in a reset or power blip are written again, padding is not accepted as data, short glitches are retried, and a write-protected stick says so. Tested on simulated sticks only.
+- iPhone: a save counts only when the drive confirms the flush, and the check after it no longer reads bytes the app itself had just left in memory.
+- Fingerprint and face unlock are shelved. They were already off in every build; the code is removed and old saved keys are still erased.
+- Tests: 48,000 random operations on simulated failing USB sticks, with the results saved. The Android unit tests now run on GitHub too.
+- Tests: every cipher goes through every header change, and a header change is killed at each write step.
+- Create: a nested (hidden) volume always uses full format. Quick format left a zero gap that showed where the hidden volume was (#43). The backup header gets its own salt, like desktop VeraCrypt.
+- Header tools, renames, deletes, moves and saves report only what really happened (#41 #44 #55 #64 #80).
+- GitHub Release ships `VCPort-0.3.18.apk` (production build), `VCPort-0.3.18-debug.apk`, and `VCPort-0.3.18-unsigned-preview.ipa`. APKs stay debug-signed previews until you set a release keystore.
+
 ## 0.3.17
 
 Alpha. Same `applicationId` as 0.3.16; this install replaces the old one. Not 1.0, not a store build.

@@ -1,9 +1,10 @@
 # Hardware memory tagging (Android + iOS)
 
-Status: planned, not scheduled. Kept on `test_before` until the save-back,
-per-volume executor and native test/fuzz work land. Each step is hardening
-of existing paths, so it fits the freeze's "still allowed" list once it has
-a test ([FEATURE-BACKLOG.md](FEATURE-BACKLOG.md)).
+Status: in progress on `test_before` (Dec 2026). Official Google, AOSP,
+GrapheneOS and Apple guidance, and a table of what is done, are in
+[mte/README.md](mte/README.md). Each step is hardening of existing paths, so
+it fits the freeze's "still allowed" list once it has a test
+([FEATURE-BACKLOG.md](FEATURE-BACKLOG.md)).
 
 ## Why
 
@@ -57,8 +58,9 @@ and the close-during-copy use-after-free.
 
 ## iOS: Memory Integrity Enforcement
 
-- Not on yet: no Enhanced Security entitlements, native core built as a
-  plain arm64 slice, project pinned to Xcode 15.
+- On in soft mode for builds signed in Xcode, but never run on real
+  hardware (the developer has no A19 device). The native core is still a
+  plain arm64 slice, so pointer authentication is off.
 - Open items:
   - Move to an Xcode that offers the Enhanced Security capability, and
     turn on hardware memory tagging for the app and the C/C++ core. The

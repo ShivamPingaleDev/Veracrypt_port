@@ -35,7 +35,13 @@ enum VcError
 	/* A folder on the volume is damaged or larger than the filesystem
 	 * allows (FAT: 65536 entries), or a cluster chain points outside the
 	 * volume. The call changed nothing. Check the volume on a computer. */
-	VC_ERR_DAMAGED = -12
+	VC_ERR_DAMAGED = -12,
+	/* vc_export_file_max: the file is larger than the caller's limit.
+	 * Nothing was written (#29). */
+	VC_ERR_TOO_LARGE = -13,
+	/* vc_create_volume: the nested volume's password and keyfiles mix to
+	 * the same secret as the outer volume's (#38). Nothing was written. */
+	VC_ERR_NESTED_SAME = -14
 	/* Predictable degradation. The same code always does the same thing.
 	 *  0  OK. The operation finished.
 	 * -1  IO. Stay on the current screen. Nothing new is mounted.
@@ -100,7 +106,8 @@ typedef struct VcCreateOptions
 	size_t hidden_keyfile_count;
 	/* "FAT", "exFAT", or empty: FAT below 4 GiB, exFAT at 4 GiB and above. */
 	const char *filesystem;
-	/* 0 = quick format (default). 1 = fill data area before FAT (slow; plausible deniability). */
+	/* 0 = quick format (default). 1 = fill data area before FAT (slow; plausible deniability).
+	 * With a nested volume the outer data area is always filled (#43). */
 	int full_format;
 } VcCreateOptions;
 
@@ -150,12 +157,21 @@ int vc_list_dir (VcVolume *volume, const char *path, VcDirEntry *entries, int ma
 int vc_list_dir_from (VcVolume *volume, const char *path, VcDirEntry *entries, int max_entries, int skip);
 int vc_read_file (VcVolume *volume, const char *path, void *buffer, size_t buffer_size, size_t *out_size);
 int vc_export_file (VcVolume *volume, const char *path, const char *dest_path);
+/* As vc_export_file, but refuses with VC_ERR_TOO_LARGE before dest_path is
+ * created when the file is larger than max_bytes (0 = no limit). For
+ * previews: a file over the cap never reaches the disk as plaintext (#29). */
+int vc_export_file_max (VcVolume *volume, const char *path, const char *dest_path, uint64_t max_bytes);
 int vc_import_file (VcVolume *volume, const char *dest_dir, const char *src_path, const char *dest_name);
 int vc_delete_file (VcVolume *volume, const char *path);
 int vc_mkdir (VcVolume *volume, const char *parent_dir, const char *name);
 int vc_rmdir (VcVolume *volume, const char *path);
 int vc_rename (VcVolume *volume, const char *path, const char *new_name);
 int vc_wipe_free_space (VcVolume *volume);
+/* Size of the filesystem's file area and how much of it is unused, counted
+ * from the FAT or the exFAT bitmap, not the container's length. An outer
+ * volume counts the hidden volume's area as free: its filesystem does not
+ * know about it, and neither may the answer. Kept until the next write. */
+int vc_space (VcVolume *volume, uint64_t *total_bytes, uint64_t *free_bytes);
 
 int vc_wrap_file (const char *src_path, const char *dest_path,
 	const char *password, size_t password_len, const char *original_name);
@@ -204,6 +220,32 @@ int vc_benchmark (char *out, size_t out_size);
 int vc_test_vectors (void);
 /* EncryptionTest::TestAll, crc32_selftests, and argon2id_selftest. */
 int vc_auto_test (void);
+
+/* Hardware memory tagging, as the kernel applied it to this process (not as
+ * the manifest asked). iOS has no documented probe: platform_probe is 0 and
+ * mode is VC_MEMTAG_UNKNOWN there. */
+enum
+{
+	VC_MEMTAG_UNKNOWN = -1,
+	VC_MEMTAG_OFF = 0,
+	VC_MEMTAG_SYNC = 1,
+	VC_MEMTAG_ASYNC = 2,
+	VC_MEMTAG_ASYMM = 3
+};
+typedef struct
+{
+	int platform_probe;      /* 1 when this OS lets the app check */
+	int hw_supported;        /* CPU and kernel expose MTE (HWCAP2_MTE) */
+	int mode;                /* VC_MEMTAG_* */
+	int top_byte_ignore;     /* tagged-address ABI on (PR_TAGGED_ADDR_ENABLE) */
+	int stack_tagging_build; /* built with -fsanitize=memtag (debug only) */
+	long tagged_addr_ctrl;   /* raw PR_GET_TAGGED_ADDR_CTRL, -1 if unavailable */
+} VcMemtagStatus;
+int vc_memtag_status (VcMemtagStatus *out);
+/* Decode a PR_GET_TAGGED_ADDR_CTRL value; exposed for host tests. */
+int vc_memtag_decode (long tagged_addr_ctrl);
+/* One plain-language line for the Tools screen. */
+int vc_memtag_status_text (char *out, size_t out_size);
 
 #ifdef __cplusplus
 }

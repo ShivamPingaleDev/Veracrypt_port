@@ -124,6 +124,16 @@ enum VcMobileBridge {
         }
     }
 
+    /// As exportFile, but returns -13 (too large) before `dest` is created
+    /// when the file is over `maxBytes` (#29).
+    static func exportFileMax(_ handle: OpaquePointer, name: String, dest: String, maxBytes: UInt64) -> Int32 {
+        name.withCString { cName in
+            dest.withCString { cDest in
+                vc_export_file_max(handle, cName, cDest, maxBytes)
+            }
+        }
+    }
+
     /// New names written into a volume are stored precomposed (NFC), the form
     /// Windows, Linux and Android use. iOS file URLs hand names back
     /// decomposed (NFD: "U" + U+0308), which the volume would otherwise keep
@@ -386,6 +396,15 @@ enum VcMobileBridge {
         return String(cString: buf)
     }
 
+    /// Free and total bytes of the filesystem inside the volume, or nil when
+    /// it cannot be counted.
+    static func space(_ handle: OpaquePointer) -> (free: UInt64, total: UInt64)? {
+        var total: UInt64 = 0
+        var free: UInt64 = 0
+        guard vc_space(handle, &total, &free) == 0 else { return nil }
+        return (free, total)
+    }
+
     static func protectionTriggered(_ handle: OpaquePointer) -> Bool {
         vc_protection_triggered(handle) != 0
     }
@@ -403,6 +422,29 @@ enum VcMobileBridge {
 
     static func autoTest() -> Int32 {
         vc_auto_test()
+    }
+
+    /// True when this build was made with the Enhanced Security entitlements
+    /// (EnhancedSecurity.xcconfig), hardware memory tagging in soft mode. iOS has no documented runtime check, so the line says what
+    /// the build asked for and does not claim tagging is active.
+    static var enhancedSecurityBuild: Bool {
+        #if VC_ENHANCED_SECURITY
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    static func memtagStatusText() -> String {
+        var buf = [CChar](repeating: 0, count: 256)
+        guard vc_memtag_status_text(&buf, buf.count) == 0 else {
+            return "Memory tagging: status check failed."
+        }
+        let core = String(cString: buf)
+        if enhancedSecurityBuild {
+            return core + " This build asks for Enhanced Security with hardware memory tagging in soft mode (iPhone 17 / A19 and later). Faults become crash reports, not stops. Warning: not tested on real hardware, the developer has none."
+        }
+        return core + " This build does not ask for Apple memory tagging. Only a copy signed in Xcode does."
     }
 
     static func resetProgress() {

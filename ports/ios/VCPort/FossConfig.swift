@@ -6,11 +6,6 @@ enum FossConfig {
         Bundle.main.object(forInfoDictionaryKey: "VCPortEnableUpdateCheck") as? Bool ?? false
     }
 
-    /// Off. This branch hardens USB + preview first; no Face ID extra.
-    static var enableBiometrics: Bool {
-        Bundle.main.object(forInfoDictionaryKey: "VCPortEnableBiometrics") as? Bool ?? false
-    }
-
     /// In-app preview (not VLC / Files). Off on master until this module is merged.
     static var enableInAppPreview: Bool {
         Bundle.main.object(forInfoDictionaryKey: "VCPortEnableInAppPreview") as? Bool ?? false

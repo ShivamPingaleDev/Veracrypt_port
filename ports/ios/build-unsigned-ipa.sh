@@ -26,6 +26,8 @@ xcodebuild -project VCPort.xcodeproj -scheme VCPort -configuration Release \
 	-derivedDataPath "$DERIVED" \
 	CODE_SIGNING_ALLOWED=NO \
 	CODE_SIGNING_REQUIRED=NO \
+	CODE_SIGN_ENTITLEMENTS=VCPort/VCPort.entitlements \
+	VC_EXTRA_SWIFT_FLAGS= \
 	build
 
 APP=$(find "$DERIVED" -name 'VCPort.app' -path '*/Release-iphoneos/*' | head -n 1)

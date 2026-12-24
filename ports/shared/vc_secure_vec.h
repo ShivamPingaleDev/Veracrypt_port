@@ -10,8 +10,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <new>
+#include <unistd.h>
 #include <vector>
 
 static inline void vc_zero_bytes (void *p, size_t n)
@@ -27,6 +29,32 @@ static inline void vc_zero_bytes (void *p, size_t n)
 	while (n--)
 		*v++ = 0;
 #endif
+}
+
+/* A decrypted copy that stopped part-way must not stay behind. Best effort:
+ * flash storage may keep old blocks, so this is no promise of erasure. */
+static inline void vc_discard_partial (const char *path)
+{
+	FILE *f = fopen (path, "r+b");
+	if (f)
+	{
+		static const unsigned char zeros[65536] = { 0 };
+		long long left = 0;
+		if (fseeko (f, 0, SEEK_END) == 0)
+			left = (long long) ftello (f);
+		if (fseeko (f, 0, SEEK_SET) == 0)
+			while (left > 0)
+			{
+				size_t n = left < (long long) sizeof (zeros) ? (size_t) left : sizeof (zeros);
+				if (fwrite (zeros, 1, n, f) != n)
+					break;
+				left -= (long long) n;
+			}
+		if (fflush (f) == 0)
+			(void) fsync (fileno (f));
+		fclose (f);
+	}
+	unlink (path);
 }
 
 template <typename T>

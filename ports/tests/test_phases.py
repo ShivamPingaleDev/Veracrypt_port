@@ -136,7 +136,7 @@ class Phase3FatFolderTests(unittest.TestCase):
         self.assertNotIn('Button("Dismount") { closeVolume() }', ios)
         self.assertIn("wipeSessionFiles()", ios)
         self.assertIn("createPasswordState.value = \"\"", android)
-        self.assertIn("FossConfig.enableBiometrics", ios)
+        self.assertNotIn("enableBiometrics", ios)
         self.assertIn("!truncated!", android)
         self.assertIn("Load more", android)
         self.assertIn("listDir", ios)
@@ -393,21 +393,21 @@ class Phase8CiTests(unittest.TestCase):
 
 
 class Phase9LegalVersionTests(unittest.TestCase):
-    def test_current_version_is_0_3_17(self) -> None:
+    def test_current_version_is_0_3_18(self) -> None:
         v = load_version()
-        self.assertEqual(v["port_version"], "0.3.17")
+        self.assertEqual(v["port_version"], "0.3.18")
         self.assertEqual(v["upstream_version"], "1.26.29")
         self.assertEqual(v["upstream_commit"], "b48e31f5b47da7d41025e3f0e02751675e15005a")
         self.assertEqual(v["upstream_git"], "https://github.com/veracrypt/VeraCrypt.git")
         self.assertEqual(v["upstream_tag"], "VeraCrypt_1.26.29")
         plist = read("ports/ios/VCPort/Info.plist")
-        self.assertIn("0.3.17", plist)
+        self.assertIn("0.3.18", plist)
         gradle = read("ports/android/app/build.gradle")
         self.assertIn("versionJson.port_version", gradle)
         self.assertIn("android_version_code", gradle)
-        self.assertEqual(v["android_version_code"], 23)
-        notes = resolve("ports/android/fastlane/metadata/android/en-US/changelogs/23.txt")
-        self.assertTrue(notes.is_file(), "missing Fastlane changelog for versionCode 23")
+        self.assertEqual(v["android_version_code"], 24)
+        notes = resolve("ports/android/fastlane/metadata/android/en-US/changelogs/24.txt")
+        self.assertTrue(notes.is_file(), "missing Fastlane changelog for versionCode 24")
         notes_text = notes.read_text(encoding="utf-8").lower()
         self.assertIn("workers", notes_text)
         self.assertIn("not unbreakable", notes_text)

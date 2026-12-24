@@ -181,6 +181,37 @@ class FsWriteOrderContracts(unittest.TestCase):
         self.assertIn("VCPortTests/FsWriteOrderTests", walk)
 
 
+class MediumBundleSixTests(unittest.TestCase):
+    """B6 (#15 #38 #43 #48). Behaviour: IncomingCopyTest (JVM),
+    vc_hostile_meta_test (#38), vc_volume_test (#43). These keep the app
+    wiring from drifting."""
+
+    def test_incoming_share_is_bounded_and_off_the_main_thread(self) -> None:
+        share = read(KT + "ShareHelper.kt")
+        self.assertIn("IncomingCopy.budget(inbox.usableSpace)", share)
+        self.assertIn('File(inbox, "in-" + java.util.UUID.randomUUID()', share)
+        self.assertNotIn("input.copyTo(output)", share)
+        main = read(KT + "MainActivity.kt")
+        handle = main.split("internal fun handleIncoming(", 1)[1].split("private fun finishIncoming", 1)[0]
+        self.assertIn("Thread {", handle)
+        self.assertIn("copyIncomingBounded", handle)
+
+    def test_nested_volume_always_full_format(self) -> None:
+        native = read("ports/shared/vc_mobile.cpp")
+        self.assertIn("options->full_format != 0 || hiddenSize > 0", native)
+        self.assertIn("fullFormat = createFullFormat || createHidden", read(KT + "CreateVolumeForm.kt"))
+        self.assertIn("let fullFormat = createFullFormat || createHidden", read("ports/ios/VCPort/ContentView.swift"))
+        self.assertIn("if (same_secret (*password, *hiddenPassword))", native)
+
+    def test_old_biometric_factors_are_still_wiped(self) -> None:
+        """Fingerprint unlock is shelved, but older builds may have left keys."""
+        self.assertIn('"vc_port_volume_key_v3"', read(KT + "Hardening.kt"))
+        self.assertIn("Hardening.forgetDeviceUnlock(", read(KT + "ToolsPane.kt"))
+        tools = read("ports/ios/VCPort/ContentView+Tools.swift")
+        wipe = tools.split('Button("Wipe cached passwords")', 1)[1].split("}", 1)[0]
+        self.assertIn("BiometricStore.deleteAll()", wipe)
+        self.assertIn("BiometricStore.deleteAll()", read("ports/ios/VCPort/ContentView.swift"))
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -306,3 +337,11 @@ class WrongEntryContracts(unittest.TestCase):
         ios = read("ports/ios/VCPort/ContentView.swift")
         nav = ios.split("func navigate(to target: String) {", 1)[1].split("\n    }\n", 1)[0]
         self.assertLess(nav.index(".failure"), nav.index("dirPath = target"))
+
+
+class PageSizeContracts(unittest.TestCase):
+    """Android warns on every launch when a library is linked for 4 KB pages."""
+
+    def test_android_library_links_for_16k_pages(self) -> None:
+        cm = read("ports/shared/CMakeLists.txt")
+        self.assertRegex(cm, r"target_link_options\(vcport PRIVATE [^)]*-Wl,-z,max-page-size=16384")

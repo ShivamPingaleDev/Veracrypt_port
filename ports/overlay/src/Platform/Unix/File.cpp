@@ -48,6 +48,7 @@
 
 #include "Platform/File.h"
 #include "Platform/TextReader.h"
+#include "vc_inplace.h"
 #include "vc_otg_dev.h"
 
 namespace VeraCrypt
@@ -79,6 +80,8 @@ namespace VeraCrypt
 
 		if (!SharedHandle)
 		{
+			/* Before close: the number can be reused by another thread at once. */
+			vc_inplace_forget (FileHandle);
 			close (FileHandle);
 			FileIsOpen = false;
 
@@ -326,6 +329,24 @@ namespace VeraCrypt
 			return;
 		}
 
+		/* A picked container read where it is. Never writable, and its
+		 * timestamps are not ours to put back. */
+		if (vc_inplace_is_path (pathStr.c_str ()))
+		{
+			if (mode != OpenRead)
+			{
+				errno = EROFS;
+				throw SystemException (SRC_POS, wstring (path));
+			}
+			FileHandle = vc_inplace_open (pathStr.c_str ());
+			throw_sys_sub_if (FileHandle == -1, wstring (path));
+			Path = path;
+			mFileOpenFlags = FlagsNone;
+			SharedHandle = false;
+			FileIsOpen = true;
+			return;
+		}
+
 #ifdef TC_LINUX
 		int sysFlags = O_LARGEFILE;
 #else
@@ -438,6 +459,7 @@ namespace VeraCrypt
 		}
 		ssize_t bytesRead = read (FileHandle, buffer, buffer.Size());
 		throw_sys_sub_if (bytesRead == -1, wstring (Path));
+		throw_sys_sub_if (vc_inplace_check (FileHandle) != 0, wstring (Path));
 
 		return bytesRead;
 	}
@@ -457,6 +479,7 @@ namespace VeraCrypt
 		}
 		ssize_t bytesRead = pread (FileHandle, buffer, buffer.Size(), position);
 		throw_sys_sub_if (bytesRead == -1, wstring (Path));
+		throw_sys_sub_if (vc_inplace_check (FileHandle) != 0, wstring (Path));
 
 		return bytesRead;
 	}

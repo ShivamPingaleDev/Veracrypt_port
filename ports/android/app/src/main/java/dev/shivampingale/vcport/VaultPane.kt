@@ -140,6 +140,17 @@ fun VaultPane(
                     .testTag("read_only_banner")
             )
         }
+        val space = mounts.getOrNull(activeMount)?.space.orEmpty()
+        if (space.isNotEmpty()) {
+            Text(
+                space,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .testTag("free_space")
+            )
+        }
         Row(
             Modifier
                 .fillMaxWidth()

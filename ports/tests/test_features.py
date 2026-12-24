@@ -1009,10 +1009,21 @@ class PreviewPanicAndSaveBlockTests(unittest.TestCase):
         android = read("ports/android/app/src/main/java/dev/shivampingale/vcport/InAppPreview.kt")
         ios = read("ports/ios/VCPort/InAppPreview.swift")
         self.assertIn("in_app_preview", android)
-        self.assertIn("Could not decode this image in-app.", android)
+        self.assertIn("Could not show this image in-app", android)
         self.assertIn("Could not decode this PDF in-app.", android)
         self.assertIn("Not VLC, Files, or another app.", ios)
         self.assertIn("Office and unknown binaries stay in the volume", ios)
+        # #65 #31 #30: no copy out of the preview, no links out of a PDF,
+        # sizes checked before decoding.
+        self.assertNotIn(".textSelection(.enabled)", ios)
+        self.assertIn(".textSelection(.disabled)", ios)
+        self.assertIn("pdfViewWillClick(onLink", ios)
+        self.assertIn("NoCopyPDFView", ios)
+        self.assertNotIn("UIImage(contentsOfFile:", ios)
+        self.assertIn("inJustDecodeBounds = true", android)
+        self.assertIn("catch (_: Throwable)", android)
+        self.assertIn("exportFileMax", android)
+        self.assertIn("exportFileMax", ios)
 
     def test_panic_closes_without_write_back(self) -> None:
         android = read("ports/android/app/src/main/java/dev/shivampingale/vcport/MainActivity.kt")
@@ -1132,9 +1143,14 @@ class HumanAndMachineFailureTests(unittest.TestCase):
         self.assertLess(back.index("ContainerSync.save"), back.index("wipeFile(cache)"))
         sync = read("ports/ios/VCPort/ContainerSync.swift")
         ios = sync.split("static func replaceWhole(")[1].split("static func patchInPlace(")[0]
-        self.assertLess(ios.index("copyItem"), ios.index("staged != expected"))
-        self.assertLess(ios.index("staged != expected"), ios.index("syncToDevice"))
-        self.assertLess(ios.index("syncToDevice"), ios.index("replaceItemAt"))
+        # The copy is flushed before the swap, and the swapped-in file after it.
+        self.assertLess(ios.index("guard copyToDevice("), ios.index("staged != expected"))
+        self.assertLess(ios.index("staged != expected"), ios.index("replaceItemAt"))
+        self.assertLess(ios.index("replaceItemAt"), ios.index("flushFile(url)"))
+        copy = function_body(sync, "copyToDevice")
+        self.assertLess(copy.index("output.write"), copy.index("return syncToDevice(output)"))
+        # A failed flush is never dropped: the result is always used.
+        self.assertNotRegex(sync, r"(?m)^\s*(_ = )?syncToDevice\(")
         self.assertNotIn("removeItem(at: url)", ios)
         self.assertIn(".vcport-new", ios)
         patch = sync.split("static func patchInPlace(")[1]

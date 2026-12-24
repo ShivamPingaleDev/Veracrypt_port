@@ -71,6 +71,13 @@ final class OtgAbsentAndPreviewTests: XCTestCase {
         }
         pump(3.0)
         XCTAssertEqual(onMainValue { t.previewName() }, "NOTE.TXT")
+
+        // Closing a preview clears the pasteboard (#65). Left open, it would
+        // close during a later test and clear what that test had copied.
+        onMain { t.lockSession() }
+        waitUntil(10) { onMainValue { t.previewName() } == nil }
+        pump(1.0)
+        try? FileManager.default.removeItem(at: work)
     }
 
     private func waitReady() {

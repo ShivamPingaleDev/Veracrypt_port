@@ -17,6 +17,8 @@ struct MountedVolume: Identifiable {
     var entries: [VaultEntry]
     var truncated: Bool
     var readOnly: Bool = false
+    /// Free space line for the Mounted tab. Empty when it could not be counted.
+    var space: String = ""
     /// The file picked in Files (USB drive, iCloud, On My iPhone) that this
     /// cache copy saves back to. Nil for app-owned files.
     var picked: PickedContainer? = nil
@@ -393,6 +395,14 @@ struct ContentView: View {
     var sessionRoot: some View {
         sessionDialogs
             .onChange(of: scenePhase) { phase in
+                if phase != .active && previewItem != nil {
+                    // #20: the app-switcher snapshot can be taken while the
+                    // scene is only inactive, and a sheet sits above the
+                    // in-view PrivacyCover. Drop the plaintext preview now;
+                    // PrivacyShield covers the whole window, sheets included.
+                    previewItem = nil
+                    InAppPreview.wipe()
+                }
                 if phase == .background && !holdingForPicker {
                     if busy {
                         deferLeaveUntilWorkEnds()
@@ -523,8 +533,8 @@ struct ContentView: View {
         if let live = lastPlain.first, FileManager.default.fileExists(atPath: live.path) {
             return live.lastPathComponent + " — decrypted copy"
         }
-        if let containerURL {
-            return "\(containerURL.lastPathComponent) — encrypted file in front"
+        if let containerName {
+            return "\(containerName) — encrypted file in front"
         }
         if let incoming = incomingFile {
             return "\(incoming.lastPathComponent) — encrypted file in front"
@@ -668,9 +678,9 @@ struct ContentView: View {
             SystemShare.present(items: [incoming])
             return
         }
-        if let containerURL {
+        if let file = containerFileToShare {
             status = "Sharing encrypted file as-is."
-            SystemShare.present(items: [containerURL])
+            SystemShare.present(items: [file])
             return
         }
         shareEncImporterPresented = true
@@ -753,19 +763,19 @@ struct ContentView: View {
         let dest = FileManager.default.temporaryDirectory.appendingPathComponent(Self.sanitizeDisguiseName(createFileName))
         beginWork("Creating \(SizeUnit.formatBytes(sizeBytes)) \(createCipher) / \(createKdf) volume…")
         let password = createPassword
-        let pim = Int32(createPim) ?? 0
+        let pim = Pim.value(createPim)
         let cipher = createCipher
         let kdf = createKdf
         let keys = keyfileURLs.map(\.path)
         let hiddenPw = createHidden ? createHiddenPassword : ""
-        let hiddenPimVal = Int32(createHiddenPim) ?? 0
+        let hiddenPimVal = Pim.value(createHiddenPim)
         let nested = createHidden
         let basket = basketURLs
         let hashes = basketHashes
         let hiddenKeys = hiddenKeyfileURLs.map(\.path)
         var filesystem = createFilesystem
         if sizeBytes >= 4 * 1024 * 1024 * 1024 { filesystem = "exFAT" }
-        let fullFormat = createFullFormat
+        let fullFormat = createFullFormat || createHidden
         DispatchQueue.global(qos: .userInitiated).async {
             let rc = VcMobileBridge.createVolume(
                 path: dest.path,
@@ -868,7 +878,7 @@ struct ContentView: View {
     }
 
     func ensureContainerURL() -> URL? {
-        if let url = containerURL, FileManager.default.isReadableFile(atPath: url.path) {
+        if let url = containerURL, InPlaceContainer.usable(url) {
             return url
         }
         // A picked file is copied again by copyPickedIntoCache, off the main queue.
@@ -895,7 +905,18 @@ struct ContentView: View {
     }
 
     func startOpenVolume() {
-        if let picked = activePicked, containerURL.map({ !FileManager.default.isReadableFile(atPath: $0.path) }) ?? true {
+        if let picked = activePicked, InPlaceContainer.isInPlace(containerURL) {
+            if mountedVolumes.contains(where: { $0.picked === picked }) {
+                status = "That container is already mounted. Switch to it on the Mounted tab."
+                return
+            }
+            if !readOnlyOpen, !tooBigToCopy(picked) {
+                // Chosen with Read-only ticked and unticked since: changes need the copy.
+                copyPickedIntoCache(picked) { startOpenVolume() }
+                return
+            }
+        }
+        if let picked = activePicked, containerURL.map({ !InPlaceContainer.usable($0) }) ?? true {
             // The app copy was saved back and wiped at the last dismount.
             copyPickedIntoCache(picked) { startOpenVolume() }
             return
@@ -930,14 +951,16 @@ struct ContentView: View {
         beginWork("Opening volume…")
         showOpenAnother = false
         let backup = useBackupHeader
-        let readOnly = readOnlyOpen
+        let inPlace = InPlaceContainer.isInPlace(url)
+        let tooBig = !readOnlyOpen
+        let readOnly = readOnlyOpen || inPlace
         let tcMode = trueCryptMode
         let pimText = pim
-        let pimValue = Int32(pimText) ?? 0
+        let pimValue = Pim.value(pimText)
         let keys = keyfileURLs
         let protect = protectHidden
         let hiddenPw = hiddenProtectPassword
-        let hiddenPimValue = Int32(hiddenProtectPim) ?? 0
+        let hiddenPimValue = Pim.value(hiddenProtectPim)
         DispatchQueue.global(qos: .userInitiated).async {
             let keyfilePaths = keys.map(\.path)
             var error: Int32 = 0
@@ -987,9 +1010,12 @@ struct ContentView: View {
                             entries: files,
                             truncated: truncated,
                             readOnly: readOnly,
+                            space: spaceLine(handle),
                             picked: picked
                         )
                     )
+                    // The open volume has its own descriptor.
+                    if inPlace { InPlaceContainer.release() }
                     activeMountIndex = mountedVolumes.count - 1
                     volumeHandle = handle
                     dirPath = ""
@@ -1003,7 +1029,9 @@ struct ContentView: View {
                     selectedTab = 2
                     bumpIdle()
                     var msg = "Mounted in this app. Size \(VcMobileBridge.size(handle)) bytes. Slots are on the Mounted tab. Tap Open on a folder, or select files. Copy to volume moves selected files into another mounted container."
-                    if readOnly {
+                    if inPlace {
+                        msg = InPlaceContainer.mounted(tooBig: tooBig) + " " + msg
+                    } else if readOnly {
                         msg = "Read-only. Writes are refused. " + msg
                     }
                     if mountedVolumes.count > 1 {
@@ -1390,6 +1418,7 @@ struct ContentView: View {
             if let i = mountedVolumes.firstIndex(where: { $0.id == dest.id }) {
                 mountedVolumes[i].entries = files
                 mountedVolumes[i].truncated = truncated
+                mountedVolumes[i].space = spaceLine(dest.handle)
             }
         }
     }
@@ -1418,6 +1447,8 @@ struct ContentView: View {
         }
         clearMountedVolumeState()
         leaving.forEach { releasePickedIfUnused($0.picked) }
+        // Keep no file on a drive open in the background. Open volume opens it again.
+        InPlaceContainer.release()
         if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
         password = ""
         hiddenProtectPassword = ""
@@ -1712,6 +1743,8 @@ struct ContentView: View {
         finishStatus: String =
             "Dismounted. Session cleared."
     ) {
+        // #60: a copied generated password does not outlive the session.
+        SensitivePaste.forgetOwn()
         let volumes = mountedVolumes
         let saving = !volumes.isEmpty
         if !saving {
@@ -1777,6 +1810,7 @@ struct ContentView: View {
         // before the keyfile/basket grant release below, which then no longer
         // sees containerURL, so no grant is released twice.
         picks.forEach { $0.forget() }
+        InPlaceContainer.release()
         pickedContainer = nil
         containerURL = nil
         ScopedGrants.shared.releaseAll()
@@ -1844,11 +1878,13 @@ struct ContentView: View {
         }
         beginWork("Opening \(entry.name) in this app…")
         DispatchQueue.global(qos: .userInitiated).async {
-            let dest = InAppPreview.materialize(handle: handle, volumePath: volumePath, name: entry.name)
+            let result = InAppPreview.materializeResult(handle: handle, volumePath: volumePath, name: entry.name)
             DispatchQueue.main.async {
                 endWork()
-                guard let dest else {
-                    status = "Could not preview \(entry.name) in-app. File may be over 64 MiB, or export failed."
+                guard let dest = result.url else {
+                    status = result.rc == InAppPreview.rcTooLarge
+                        ? "\(entry.name) is over 64 MiB, too large to preview in-app. Nothing was written."
+                        : "Could not preview \(entry.name) in-app. Export failed (code \(result.rc))."
                     return
                 }
                 previewItem = InAppPreviewItem(url: dest, name: entry.name)
@@ -2097,8 +2133,15 @@ struct ContentView: View {
         }
     }
 
+    func spaceLine(_ handle: OpaquePointer) -> String {
+        VcMobileBridge.space(handle).map { SizeUnit.spaceLine(free: $0.free, total: $0.total) } ?? ""
+    }
+
     func reloadDir(append: Bool = false, quiet: Bool = false) {
         guard let handle = volumeHandle else { return }
+        if let i = mountedVolumes.firstIndex(where: { $0.handle == handle }) {
+            mountedVolumes[i].space = spaceLine(handle)
+        }
         if !append {
             hashResult = ""
         }
@@ -2168,6 +2211,7 @@ struct ContentView: View {
         case -6: return coded(code, "That cipher or KDF is not available in this build.")
         case -5: return coded(code, "Not enough memory to create the volume.")
         case -4: return coded(code, "Missing path, password, or size.")
+        case -14: return coded(code, "The nested volume needs a different password or keyfiles than the outer volume. Nothing was written.")
         case -3: return coded(code, "The volume could not be formatted.")
         case -2: return coded(code, "Password or PIM was rejected.")
         case -1: return coded(code, "Could not write the container file.")
@@ -2190,7 +2234,7 @@ struct ContentView: View {
 
     func listErrorMessage(_ code: Int32) -> String {
         switch code {
-        case -6: return coded(code, "Opened the volume, but the filesystem is NTFS or otherwise unsupported. FAT and exFAT work here.")
+        case -6: return coded(code, "This container uses NTFS, ext, or another filesystem VC Port does not open. It is not damaged. FAT and exFAT work here.")
         case -4: return coded(code, "Could not list that folder path.")
         case -5: return coded(code, "Not enough memory to list the folder.")
         case -1: return coded(code, "Could not read the folder from the volume.")
@@ -2365,9 +2409,9 @@ struct ContentView: View {
         let pimUsed = unlock.pim
         let nextPim: Int32 = {
             if newPassword.isEmpty && (newPim.isEmpty || newPim == "0") {
-                return Int32(pimUsed) ?? 0
+                return Pim.value(pimUsed)
             }
-            return Int32(newPim) ?? 0
+            return Pim.value(newPim)
         }()
         let sessionKeys = unlock.keyfiles
         let sessionKeyURLs = keyfileURLs
@@ -2386,7 +2430,7 @@ struct ContentView: View {
                 let rc = VcMobileBridge.changeHeader(
                     path: cache.path,
                     password: text,
-                    pim: Int32(pimUsed) ?? 0,
+                    pim: Pim.value(pimUsed),
                     keyfiles: unlockKeys,
                     backup: backup,
                     newPassword: newPassword,
@@ -2454,8 +2498,9 @@ struct ContentView: View {
         let key = selectedContainerKey
         let ready: () -> Void = {
             if let picked = activePicked,
-               containerURL.map({ !FileManager.default.isReadableFile(atPath: $0.path) }) ?? true {
-                copyPickedIntoCache(picked) {
+               containerURL.map({ InPlaceContainer.isInPlace($0) || !InPlaceContainer.usable($0) }) ?? true {
+                // Header tools read and write a full copy, never the picked file itself.
+                copyPickedIntoCache(picked, copyOnly: true) {
                     guard let cache = containerURL else { return }
                     body(cache, activePicked, key)
                 }
@@ -2513,7 +2558,7 @@ struct ContentView: View {
                 volumePath: cache.path,
                 backupPath: dest.path,
                 password: unlock.password,
-                pim: Int32(unlock.pim) ?? 0,
+                pim: Pim.value(unlock.pim),
                 keyfiles: unlock.keyfiles
             )
             unlock.temps.forEach { try? FileManager.default.removeItem(at: $0) }
@@ -2549,7 +2594,7 @@ struct ContentView: View {
                     volumePath: cache.path,
                     backupPath: backupPath,
                     password: unlock.password,
-                    pim: Int32(unlock.pim) ?? 0,
+                    pim: Pim.value(unlock.pim),
                     keyfiles: unlock.keyfiles
                 )
                 unlock.temps.forEach { try? FileManager.default.removeItem(at: $0) }
@@ -3011,7 +3056,7 @@ struct ContentView: View {
             return VcMobileBridge.volumeInfo(handle)
         }
         testing.keyfileURLs = { keyfileURLs }
-        testing.containerName = { containerURL?.lastPathComponent ?? "" }
+        testing.containerName = { containerName ?? "" }
         testing.selectTab = { selectedTab = $0 }
         testing.setCreateCipher = { createCipher = $0 }
         testing.setCreateKdf = { createKdf = $0 }
@@ -3075,6 +3120,7 @@ struct ContentView: View {
         testing.lockSession = { lockSession() }
         testing.showVolumeProperties = { showVolumeProperties() }
         testing.runTestVectors = { runTestVectors() }
+        testing.showMemtagStatus = { status = VcMobileBridge.memtagStatusText() }
         testing.backupHeader = { backupVolumeHeader() }
         testing.changePassword = { changeVolumePassword() }
         testing.setKdf = { setHeaderKdf() }

@@ -21,6 +21,15 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "0.3.18",
+          "buildVersion": "24",
+          "date": "2026-12-24T00:00:00-00:00",
+          "localizedDescription": "Alpha. Containers too big to copy open read-only in place, free space on the Mounted tab, save-back counts only when the drive confirms it. Unsigned IPA — sign it yourself.",
+          "downloadURL": "",
+          "size": 0,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.3.17",
           "buildVersion": "23",
           "date": "2026-12-07T00:00:00-00:00",

@@ -44,6 +44,8 @@ extension ContentView {
                 Button("Benchmark") { runBenchmark() }
                 Button("Test vectors") { runTestVectors() }
                     .portTag("tools_test_vectors")
+                Button("Memory tagging status") { status = VcMobileBridge.memtagStatusText() }
+                    .portTag("tools_memtag_status")
                 Text(PimEstimator.describe(kdf: createKdf, pimText: createPim))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -62,6 +64,8 @@ extension ContentView {
                 }
                 .portTag("tools_pim_estimate")
                 Button("Wipe cached passwords") {
+                    // #48: stored biometric factors go too, as on panic.
+                    BiometricStore.deleteAll()
                     closeOpenVolumes("Wipe cached passwords complete. Volume closed.")
                 }
             }

@@ -84,6 +84,8 @@ add_library(vc_mobile STATIC
 	vc_exfat.cpp
 	vc_wrap.cpp
 	vc_progress.cpp
+	vc_inplace.cpp
+	vc_memtag.cpp
 	${VC_CRYPTO}
 	${VC_VOLUME}
 	${VC_PLATFORM}
@@ -101,6 +103,10 @@ else()
 	target_sources(vc_mobile PRIVATE vc_otg_stub.cpp)
 endif()
 target_compile_options(vc_mobile PRIVATE -fPIC -fno-strict-aliasing -fstack-protector-strong -fno-common -ftrivial-auto-var-init=zero)
+if(APPLE)
+	# Same libc++ checks Apple's Enhanced Security turns on for Xcode targets.
+	target_compile_definitions(vc_mobile PRIVATE _LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST)
+endif()
 # FORTIFY needs -O1+. Host Debug stays -O0; Android arm Debug already forces -O2.
 if(CMAKE_BUILD_TYPE MATCHES "Release|RelWithDebInfo|MinSizeRel")
 	target_compile_definitions(vc_mobile PRIVATE _FORTIFY_SOURCE=2)
@@ -164,6 +170,9 @@ if(ANDROID)
 	target_compile_options(vc_mobile PRIVATE -ffunction-sections -fdata-sections)
 	target_compile_options(vcport PRIVATE -ffunction-sections -fdata-sections)
 	target_link_options(vcport PRIVATE -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,--gc-sections)
+	# 16 KB page phones: NDK r27 and older still link for 4 KB pages, which
+	# makes Android warn on launch or refuse to load the library.
+	target_link_options(vcport PRIVATE -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384)
 	if(ANDROID_ABI MATCHES "arm")
 		target_compile_definitions(vcport PRIVATE _FORTIFY_SOURCE=2)
 	endif()
@@ -178,6 +187,31 @@ if(ANDROID)
 			target_compile_options(vcport PRIVATE -O2)
 		endif()
 	endif()
+	# Arm MTE stack + heap instrumentation, per the NDK "Arm Memory Tagging
+	# Extension" guide (ports/docs/mte/android-ndk-arm-mte.md). Debug only:
+	# the resulting library runs only on MTE hardware, so it never ships.
+	# -march must keep +crypto, or the ARMv8 AES/SHA paths are lost (the
+	# last -march on the command line wins).
+	option(VC_PORT_MEMTAG_STACK "Debug-only Arm MTE stack tagging build (MTE phones only)" OFF)
+	if(VC_PORT_MEMTAG_STACK AND ANDROID_ABI STREQUAL "arm64-v8a")
+		set(_vc_memtag_cflags -fsanitize=memtag -fno-omit-frame-pointer -march=armv8-a+crypto+memtag)
+		target_compile_options(vc_mobile PRIVATE ${_vc_memtag_cflags})
+		target_compile_options(vcport PRIVATE ${_vc_memtag_cflags})
+		target_compile_definitions(vc_mobile PRIVATE VC_PORT_MEMTAG_STACK=1)
+		# Per-file COMPILE_FLAGS (cpu.c, ARMv8 AES/SHA asm) carry their own
+		# -march, which comes after the target options and would drop +memtag.
+		get_target_property(_vc_srcs vc_mobile SOURCES)
+		foreach(_s ${_vc_srcs})
+			get_source_file_property(_f "${_s}" COMPILE_FLAGS)
+			if(_f AND _f MATCHES "-march=armv8-a\\+crypto")
+				string(REPLACE "-march=armv8-a+crypto" "-march=armv8-a+crypto+memtag" _f "${_f}")
+				set_source_files_properties("${_s}" PROPERTIES COMPILE_FLAGS "${_f}")
+			endif()
+		endforeach()
+		target_link_options(vcport PRIVATE -fsanitize=memtag -fsanitize-memtag-mode=sync -march=armv8-a+crypto+memtag)
+	elseif(VC_PORT_MEMTAG_STACK)
+		message(STATUS "VC_PORT_MEMTAG_STACK: skipped for ${ANDROID_ABI} (arm64-v8a only)")
+	endif()
 elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
 	find_package(Threads REQUIRED)
 	target_link_libraries(vc_mobile PRIVATE Threads::Threads)
@@ -188,6 +222,9 @@ elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
 	target_link_libraries(vc_volume_test PRIVATE vc_mobile Threads::Threads)
 	add_executable(vc_header_commit_test test_header_commit_main.cpp)
 	target_link_libraries(vc_header_commit_test PRIVATE vc_mobile Threads::Threads)
+	# Every cipher through every header change, and changes killed part-way
+	add_executable(vc_header_matrix_test test_header_matrix_main.cpp)
+	target_link_libraries(vc_header_matrix_test PRIVATE vc_mobile Threads::Threads)
 	add_executable(vc_fs_faults_test test_fs_faults_main.cpp)
 	target_link_libraries(vc_fs_faults_test PRIVATE vc_mobile Threads::Threads)
 	if(VC_PORT_OTG)
@@ -196,13 +233,29 @@ elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
 	endif()
 	add_executable(vc_lifecycle_test test_lifecycle_main.cpp)
 	target_link_libraries(vc_lifecycle_test PRIVATE vc_mobile Threads::Threads)
+	add_executable(vc_memtag_test test_memtag_main.cpp)
+	target_link_libraries(vc_memtag_test PRIVATE vc_mobile Threads::Threads)
+	add_executable(vc_memtag_canary test_memtag_canary.cpp)
+	target_link_libraries(vc_memtag_canary PRIVATE vc_mobile Threads::Threads)
 	add_executable(vc_close_race_test test_close_race_main.cpp)
 	target_link_libraries(vc_close_race_test PRIVATE vc_mobile Threads::Threads)
 	add_executable(vc_crypto_safety_test test_crypto_safety_main.cpp mobile_mocks.cpp)
 	target_link_libraries(vc_crypto_safety_test PRIVATE vc_mobile Threads::Threads)
+	# Strict fail-closed security tests (tamper, bounds, header tools, wrap)
+	add_executable(vc_security_test test_security_main.cpp)
+	target_link_libraries(vc_security_test PRIVATE vc_mobile Threads::Threads)
+	# Hostile filesystem metadata and PIM range (#18 #52 #58 #59)
+	add_executable(vc_hostile_meta_test test_hostile_meta_main.cpp)
+	target_link_libraries(vc_hostile_meta_test PRIVATE vc_mobile Threads::Threads)
+	# Native peer for the independent Python oracle (test_oracle.py)
+	add_executable(vc_oracle_peer test_oracle_peer_main.cpp)
+	target_link_libraries(vc_oracle_peer PRIVATE vc_mobile Threads::Threads)
 	# FAT/exFAT and header integrity regressions (issues #14 #57 #69 #72 #76)
 	add_executable(vc_fs_integrity_test test_fs_integrity_main.cpp)
 	target_link_libraries(vc_fs_integrity_test PRIVATE vc_mobile Threads::Threads)
+	# Containers read where they are, without a copy (vc_inplace.h).
+	add_executable(vc_inplace_test test_inplace_main.cpp)
+	target_link_libraries(vc_inplace_test PRIVATE vc_mobile Threads::Threads)
 	# Dumps decrypted FAT/exFAT images for the OS checkers (run_fs_fsck_check.sh)
 	add_executable(vc_fs_dump test_fs_dump_main.cpp)
 	target_link_libraries(vc_fs_dump PRIVATE vc_mobile Threads::Threads)

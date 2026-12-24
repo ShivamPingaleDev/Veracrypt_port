@@ -16,9 +16,13 @@
 #include <string>
 #include <vector>
 #ifdef __linux__
+#include <errno.h>
+#include <linux/usbdevice_fs.h>
+#include <sys/ioctl.h>
 #include <sys/prctl.h>
 #endif
 #include "jni_utf.h"
+#include "vc_inplace.h"
 #include "vc_mobile.h"
 #include "vc_otg_dev.h"
 
@@ -311,6 +315,39 @@ Java_dev_shivampingale_vcport_NativeBridge_openVolume(
 	return (jlong) volume;
 }
 
+/* A picked file read where it is (vc_inplace.h). Null when it cannot be. */
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_inPlaceAdd(JNIEnv *env, jobject, jint fd)
+{
+	char path[64];
+	if (vc_inplace_add((int) fd, path, sizeof(path)) != VC_OK)
+		return nullptr;
+	return jni_new_string(env, path);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_inPlaceReady(JNIEnv *env, jobject, jstring path)
+{
+	std::string cPath;
+	return jni_copy_utf(env, path, cPath) == VC_OK && vc_inplace_ready(cPath.c_str()) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_inPlaceRemove(JNIEnv *env, jobject, jstring path)
+{
+	std::string cPath;
+	if (jni_copy_utf(env, path, cPath) == VC_OK)
+		vc_inplace_remove(cPath.c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_inPlaceRevoke(JNIEnv *env, jobject, jstring path)
+{
+	std::string cPath;
+	if (jni_copy_utf(env, path, cPath) == VC_OK)
+		vc_inplace_revoke(cPath.c_str());
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_dev_shivampingale_vcport_NativeBridge_closeVolume(JNIEnv *, jobject, jlong handle)
 {
@@ -411,6 +448,21 @@ Java_dev_shivampingale_vcport_NativeBridge_exportFile(
 	if (jni_copy_utf(env, name, cName) != VC_OK || jni_copy_utf(env, dest, cDest) != VC_OK)
 		return VC_ERR_ARGUMENT;
 	return vc_export_file(reinterpret_cast<VcVolume *>(handle), cName.c_str(), cDest.c_str());
+}
+
+/* Preview export: refused before the file is created when it is over
+ * maxBytes (#29). */
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_exportFileMax(
+	JNIEnv *env, jobject, jlong handle, jstring name, jstring dest, jlong maxBytes)
+{
+	if (!jni_live_handle(handle) || !name || !dest || maxBytes < 0)
+		return VC_ERR_ARGUMENT;
+	std::string cName, cDest;
+	if (jni_copy_utf(env, name, cName) != VC_OK || jni_copy_utf(env, dest, cDest) != VC_OK)
+		return VC_ERR_ARGUMENT;
+	return vc_export_file_max(reinterpret_cast<VcVolume *>(handle), cName.c_str(), cDest.c_str(),
+		(uint64_t) maxBytes);
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -761,6 +813,21 @@ Java_dev_shivampingale_vcport_NativeBridge_volumeInfo(JNIEnv *env, jobject, jlon
 	return jni_new_string(env, buf);
 }
 
+/* [free, total] in bytes, or null when the filesystem cannot be counted. */
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_volumeSpace(JNIEnv *env, jobject, jlong handle)
+{
+	uint64_t total = 0, avail = 0;
+	if (!jni_live_handle(handle) || vc_space((VcVolume *) handle, &total, &avail) != VC_OK)
+		return nullptr;
+	jlongArray out = env->NewLongArray(2);
+	if (!out)
+		return nullptr;
+	const jlong v[2] = { (jlong) avail, (jlong) total };
+	env->SetLongArrayRegion(out, 0, 2, v);
+	return out;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_dev_shivampingale_vcport_NativeBridge_protectionTriggered(JNIEnv *, jobject, jlong handle)
 {
@@ -788,6 +855,31 @@ extern "C" JNIEXPORT jint JNICALL
 Java_dev_shivampingale_vcport_NativeBridge_autoTest(JNIEnv *, jobject)
 {
 	return vc_auto_test();
+}
+
+/* [platformProbe, hwSupported, mode, topByteIgnore, stackTaggingBuild];
+ * mode is VC_MEMTAG_* (-1 unknown, 0 off, 1 sync, 2 async, 3 asymm). */
+extern "C" JNIEXPORT jintArray JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_memtagStatus(JNIEnv *env, jobject)
+{
+	VcMemtagStatus s;
+	if (vc_memtag_status(&s) != VC_OK)
+		return nullptr;
+	jint vals[5] = { s.platform_probe, s.hw_supported, s.mode, s.top_byte_ignore, s.stack_tagging_build };
+	jintArray out = env->NewIntArray(5);
+	if (!out)
+		return nullptr;
+	env->SetIntArrayRegion(out, 0, 5, vals);
+	return out;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_memtagStatusText(JNIEnv *env, jobject)
+{
+	char buf[256];
+	if (vc_memtag_status_text(buf, sizeof(buf)) != VC_OK)
+		return jni_new_string(env, "Memory tagging: status check failed.");
+	return jni_new_string(env, buf);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -824,6 +916,19 @@ Java_dev_shivampingale_vcport_NativeBridge_startRuntime(JNIEnv *, jobject)
 {
 	/* Feature probe only. vc_runtime_start runs on open, create, and tools. */
 	vc_runtime_prepare();
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_usbClearHalt(JNIEnv *, jobject, jint fd, jint endpoint)
+{
+#ifdef __linux__
+	unsigned int ep = (unsigned int) endpoint;
+	return ioctl(fd, USBDEVFS_CLEAR_HALT, &ep) == 0 ? 0 : -errno;
+#else
+	(void) fd;
+	(void) endpoint;
+	return -1;
+#endif
 }
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *)

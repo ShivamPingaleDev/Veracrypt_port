@@ -28,19 +28,15 @@
 	<key>CFBundleIdentifier</key>
 	<string>dev.shivampingale.vcport</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.3.17</string>
+	<string>0.3.18</string>
 	<key>CFBundleVersion</key>
-	<string>23</string>
+	<string>24</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<true/>
 	<key>VCPortEnableUpdateCheck</key>
 	<false/>
-	<key>VCPortEnableBiometrics</key>
-	<false/>
 	<key>VCPortEnableInAppPreview</key>
 	<true/>
-	<key>NSFaceIDUsageDescription</key>
-	<string>Face ID can unlock stored volume factors on this experimental IPA when VCPortEnableBiometrics is on. A compelled face still wins.</string>
 	<key>VCPortSourceRepo</key>
 	<string>https://github.com/ShivamPingaleDev/Veracrypt_port</string>
 	<key>VCPortUpdateManifest</key>

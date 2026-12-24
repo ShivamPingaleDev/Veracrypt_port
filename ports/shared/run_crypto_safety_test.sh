@@ -34,7 +34,6 @@ case "$UNAME_M" in
 		CFLAGS="$CFLAGS -DCRYPTOPP_DISABLE_AESNI -DCRYPTOPP_DISABLE_SHANI"
 		;;
 esac
-INCLUDES="-I$SHARED -I$SRC -I$SRC/Crypto -I$SRC/Crypto/Argon2/include"
 
 printf '%s\n' "$CC $CXX $CFLAGS $UNAME_M $SRC" > "$OBJ/flags.new"
 if [ ! -f "$OBJ/flags" ] || ! cmp -s "$OBJ/flags" "$OBJ/flags.new"; then
@@ -50,7 +49,7 @@ compile_c() {
 	shift 2
 	if [ ! -f "$dest" ] || [ "$src" -nt "$dest" ]; then
 		# shellcheck disable=SC2086
-		$CC -c $CFLAGS $INCLUDES "$@" -o "$dest" "$src"
+		$CC -c $CFLAGS -I"$SHARED" -I"$SRC" -I"$SRC/Crypto" -I"$SRC/Crypto/Argon2/include" "$@" -o "$dest" "$src"
 	fi
 }
 
@@ -60,7 +59,7 @@ compile_cxx() {
 	shift 2
 	if [ ! -f "$dest" ] || [ "$src" -nt "$dest" ]; then
 		# shellcheck disable=SC2086
-		$CXX -std=c++14 -c $CFLAGS $INCLUDES "$@" -o "$dest" "$src"
+		$CXX -std=c++14 -c $CFLAGS -I"$SHARED" -I"$SRC" -I"$SRC/Crypto" -I"$SRC/Crypto/Argon2/include" "$@" -o "$dest" "$src"
 	fi
 }
 
@@ -75,24 +74,24 @@ compile_c "$OBJ/argon2ref.o" "$SRC/Crypto/Argon2/src/ref.c"
 compile_c "$OBJ/argon2self.o" "$SRC/Crypto/Argon2/src/selftest.c"
 compile_c "$OBJ/Crc.o" "$SRC/Common/Crc.c"
 
-AES_HW=""
-EXTRA_OBJS=""
+# CPU-specific objects, kept as arguments so paths may contain spaces.
+set --
 case "$UNAME_M" in
 	arm64|aarch64)
 		compile_c "$OBJ/Aes_hw.o" "$SRC/Crypto/Aes_hw_armv8.c" -march=armv8-a+crypto -mbranch-protection=standard
 		compile_c "$OBJ/sha256_armv8.o" "$SRC/Crypto/sha256_armv8.c" -march=armv8-a+crypto -mbranch-protection=standard
-		AES_HW="$OBJ/Aes_hw.o $OBJ/sha256_armv8.o"
+		set -- "$OBJ/Aes_hw.o" "$OBJ/sha256_armv8.o"
 		;;
 	x86_64|amd64)
 		compile_c "$OBJ/cpu.o" "$SRC/Crypto/cpu.c"
 		compile_c "$OBJ/opt_sse2.o" "$SRC/Crypto/Argon2/src/opt_sse2.c"
 		compile_c "$OBJ/opt_avx2.o" "$SRC/Crypto/Argon2/src/opt_avx2.c"
-		EXTRA_OBJS="$OBJ/cpu.o $OBJ/opt_sse2.o $OBJ/opt_avx2.o"
+		set -- "$OBJ/cpu.o" "$OBJ/opt_sse2.o" "$OBJ/opt_avx2.o"
 		;;
 	i686|i386)
 		compile_c "$OBJ/cpu.o" "$SRC/Crypto/cpu.c"
 		compile_c "$OBJ/opt_sse2.o" "$SRC/Crypto/Argon2/src/opt_sse2.c"
-		EXTRA_OBJS="$OBJ/cpu.o $OBJ/opt_sse2.o"
+		set -- "$OBJ/cpu.o" "$OBJ/opt_sse2.o"
 		;;
 esac
 
@@ -119,7 +118,7 @@ fi
 if [ "$need_link" -eq 1 ]; then
 	# shellcheck disable=SC2086
 	$CXX $SAN -o "$OUT" "$OBJ/test_crypto_safety.o" "$OBJ/mobile_mocks.o" "$OBJ/vc_wrap.o" "$OBJ/vc_progress.o" \
-		"$OBJ/Aescrypt.o" "$OBJ/Aeskey.o" "$OBJ/Aestab.o" "$OBJ/Sha2.o" $AES_HW $EXTRA_OBJS \
+		"$OBJ/Aescrypt.o" "$OBJ/Aeskey.o" "$OBJ/Aestab.o" "$OBJ/Sha2.o" "$@" \
 		"$OBJ/blake2b.o" "$OBJ/argon2.o" "$OBJ/argon2core.o" "$OBJ/argon2ref.o" \
 		"$OBJ/argon2self.o" "$OBJ/Crc.o"
 fi

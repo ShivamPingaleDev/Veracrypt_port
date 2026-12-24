@@ -25,6 +25,11 @@ ROOT = Path(__file__).resolve().parents[2]
 # Android and iOS tests the walk already runs, plus UI-WALK.md.
 WALK_FEATURES = (
     (
+        "A container larger than the free space",
+        "does not fit in app storage",
+        "does not fit in app storage",
+    ),
+    (
         "Transfer queue finished the copy",
         "Transfer queue finished the copy",
         "Transfer queue finished the copy",
@@ -74,6 +79,7 @@ WALK_EXEMPT = frozenset(
         "CrossPhoneVolumeTests",
         "WholeUsbSimTest",
         "MainActivityUiTest",
+        "LargeReadTest",
     }
 )
 
@@ -137,8 +143,12 @@ def _walk_android_text() -> str:
     ]
     parts = [suite, read("ports/scripts/run-ui-walk.sh")]
     base = ROOT / "ports/android/app/src/androidTest/java/dev/shivampingale/vcport"
+    shared = ROOT / "ports/android/app/src/sharedTest/java/dev/shivampingale/vcport"
     for name in names:
-        parts.append((base / f"{name}.kt").read_text(encoding="utf-8"))
+        path = base / f"{name}.kt"
+        if not path.is_file():  # shared with the tests on the build machine
+            path = shared / f"{name}.kt"
+        parts.append(path.read_text(encoding="utf-8"))
     return "\n".join(parts)
 
 

@@ -420,17 +420,35 @@ fun MainActivity.testingSelectContainerCopy(file: File): Boolean {
     return done.await(5, TimeUnit.SECONDS)
 }
 
+/** Pick [uri] exactly as the Choose container button does after Files returns. */
+fun MainActivity.testingPick(uri: Uri, readOnly: Boolean) {
+    runOnUiThread {
+        statusState.value = ""
+        readOnlyOpenState.value = readOnly
+        onContainerPicked(uri)
+    }
+}
+
 /** #64: a file arrives (share / Open with) while a volume may be mounted. */
 fun MainActivity.testingReceiveFile(file: File) {
     val done = CountDownLatch(1)
     runOnUiThread {
         try {
-            handleIncoming(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.fromFile(file)))
+            handleIncoming(
+                android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.fromFile(file)),
+                allowOwnFiles = true,
+            )
         } finally {
             done.countDown()
         }
     }
     done.await(10, TimeUnit.SECONDS)
+    // #15: the copy runs off the main thread now; wait for it to land.
+    val deadline = System.currentTimeMillis() + 30_000
+    while (incomingBusy.get() && System.currentTimeMillis() < deadline) Thread.sleep(50)
+    val idle = CountDownLatch(1)
+    runOnUiThread { idle.countDown() }
+    idle.await(5, TimeUnit.SECONDS)
 }
 
 /** #55: the same calls the Mounted tab's Rename, Delete, and Wipe free space make. */

@@ -17,10 +17,12 @@
 #include "vc_utf16.h"
 #include "vc_test_faults.h"
 #include "vc_dir_store.h"
+#include "vc_inplace.h"
 
 /* Before VeraCrypt headers: SharedPtr.h #defines shared_ptr. */
 #include <condition_variable>
 #include <future>
+#include <thread>
 
 #include "Volume/Volume.h"
 #include "Volume/Keyfile.h"
@@ -45,9 +47,11 @@
 static int ensure_official_self_test (void);
 
 #include <algorithm>
+#include <new>
 #include <atomic>
 #include <chrono>
 #include <mutex>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -81,6 +85,10 @@ struct VcVolume
 	bool closing = false;
 	/* Set by vc_close. Long copy loops stop at the next cluster. */
 	std::atomic <bool> cancel {false};
+	/* Last vc_space answer. Any vc_write drops it. Guarded by io. */
+	bool space_known = false;
+	uint64_t space_total = 0;
+	uint64_t space_free = 0;
 };
 
 /* Handle table (#13). vc_open does not give callers the address of its
@@ -352,6 +360,67 @@ static void workers_note_closed (void)
 	stop_pool_if_idle_unlocked ();
 }
 
+/* The header decides where the data area sits (EncryptedAreaStart,
+ * VolumeDataSize) and upstream Volume::Open trusts it. A crafted or damaged
+ * header could point the data area at the header groups or past the end of
+ * the file, and every later write would land there. A VeraCrypt file
+ * container (normal or nested) always keeps its data between the front
+ * header group and the backup header group, in whole sectors. */
+static bool data_area_fits (uint64 hostSize, uint64 dataStart, uint64 dataSize, uint32 sectorSize)
+{
+	const uint64 group = TC_VOLUME_HEADER_GROUP_SIZE;
+	if (sectorSize == 0 || dataSize == 0 || hostSize < 2 * group)
+		return false;
+	if (dataStart < group || dataStart % sectorSize != 0 || dataSize % sectorSize != 0)
+		return false;
+	const uint64 limit = hostSize - group;
+	return dataStart <= limit && dataSize <= limit - dataStart;
+}
+
+static bool volume_geometry_ok (const shared_ptr <Volume> &volume)
+{
+	if (!volume || !volume->GetLayout () || !volume->GetHeader ())
+		return false;
+	return data_area_fits (volume->GetHostSize (),
+		volume->GetLayout ()->GetDataOffset (volume->GetHostSize ()),
+		volume->GetSize (), (uint32) volume->GetSectorSize ());
+}
+
+/* PIM range (#59). Desktop VeraCrypt caps the PIM at MAX_PIM_VALUE so that
+ * 15000 + PIM * 1000, the HMAC iteration count upstream computes in a signed
+ * 32-bit int, cannot wrap. A wrapped positive count passed validation and
+ * PBKDF2 ran far fewer rounds than the PIM promised. 0 = the default. A
+ * negative PIM is what the apps send for a field they could not read, so it
+ * is refused rather than turned into the default. */
+static const int VC_MAX_PIM = 2147468; /* src/Common/Password.h MAX_PIM_VALUE */
+static bool pim_ok (int pim)
+{
+	return pim >= 0 && pim <= VC_MAX_PIM;
+}
+
+/* #38: the outer and nested secrets after keyfile mixing, compared in
+ * constant time. Trailing zero bytes are ignored, because HMAC pads a short
+ * key with zeros: "pw" and "pw\0" derive the same PBKDF2 key, so they are
+ * the same secret here too. */
+static bool same_secret (const VolumePassword &a, const VolumePassword &b)
+{
+	size_t na = a.Size (), nb = b.Size ();
+	const uint8 *pa = a.DataPtr (), *pb = b.DataPtr ();
+	while (na > 0 && pa[na - 1] == 0)
+		--na;
+	while (nb > 0 && pb[nb - 1] == 0)
+		--nb;
+	const size_t n = na > nb ? na : nb;
+	volatile uint8 diff = (uint8) (na != nb);
+	for (size_t i = 0; i < n; ++i)
+	{
+		const uint8 x = i < a.Size () ? pa[i] : 0;
+		const uint8 y = i < b.Size () ? pb[i] : 0;
+		diff |= (uint8) (x ^ y);
+	}
+	return diff == 0;
+}
+
 static shared_ptr <KeyfileList> MakeKeyfilesFrom (const char *const *keyfiles, size_t count)
 {
 	if (!keyfiles || count == 0)
@@ -377,7 +446,16 @@ VcVolume *vc_open (const VcOpenOptions *options, int *error)
 {
 	if (error)
 		*error = VC_OK;
-	if (!options || !options->path)
+	if (!options || !options->path || !pim_ok (options->pim)
+		|| (options->protect_hidden && !pim_ok (options->hidden_pim)))
+	{
+		if (error)
+			*error = VC_ERR_ARGUMENT;
+		return nullptr;
+	}
+
+	/* The original file itself: nothing may be written to it. */
+	if (vc_inplace_is_path (options->path) && !options->read_only)
 	{
 		if (error)
 			*error = VC_ERR_ARGUMENT;
@@ -445,6 +523,13 @@ VcVolume *vc_open (const VcOpenOptions *options, int *error)
 			VolumeType::Unknown,
 			options->use_backup_header != 0,
 			false);
+		if (!volume_geometry_ok (volume))
+		{
+			volume->Close ();
+			if (error)
+				*error = VC_ERR_FORMAT;
+			return nullptr;
+		}
 
 		std::unique_ptr <VcVolume> handle (new VcVolume);
 		handle->volume = volume;
@@ -619,6 +704,13 @@ int vc_read (VcVolume *volume, uint64_t offset, void *buffer, size_t size)
 		return VC_ERR_ARGUMENT;
 	if (size == 0)
 		return VC_OK;
+	/* Never reach outside the data area: no wrap-around offset can land on
+	 * a header, and no read runs into the backup header group. */
+	{
+		const uint64_t vsize = volume->volume->GetSize ();
+		if (offset > vsize || (uint64_t) size > vsize - offset)
+			return VC_ERR_ARGUMENT;
+	}
 	if (IoFault (VC_IO_READ))
 		return VC_ERR_IO;
 	try
@@ -654,6 +746,14 @@ int vc_write (VcVolume *volume, uint64_t offset, const void *buffer, size_t size
 		return VC_ERR_ARGUMENT;
 	if (size == 0)
 		return VC_OK;
+	/* Never reach outside the data area: no wrap-around offset can land on
+	 * a header, and no read runs into the backup header group. */
+	{
+		const uint64_t vsize = volume->volume->GetSize ();
+		if (offset > vsize || (uint64_t) size > vsize - offset)
+			return VC_ERR_ARGUMENT;
+	}
+	volume->space_known = false;
 	if (IoFault (VC_IO_WRITE))
 		return VC_ERR_IO;
 	try
@@ -724,9 +824,11 @@ struct FatGeom
 	int fat12;
 	uint32_t fsinfo_sector;
 	mutable int fsinfo_done;
+	/* Clusters the boot sector's own sector count has room for. */
+	uint32_t clusters;
 };
 
-static int fat_load_geom (VcVolume *volume, FatGeom *g)
+static int fat_parse_geom (VcVolume *volume, FatGeom *g)
 {
 	uint32_t sector = vc_sector_size (volume);
 	if (sector < 512)
@@ -754,6 +856,20 @@ static int fat_load_geom (VcVolume *volume, FatGeom *g)
 
 	if (g->bytes_per_sector == 0 || g->sectors_per_cluster == 0 || g->fats == 0)
 		return VC_ERR_FORMAT;
+	/* Geometry against the decrypted volume (#18). A crafted boot sector
+	 * could ask for huge clusters, a FAT or root past the end, or a data
+	 * area that starts outside the volume, and every later scan and
+	 * allocation was sized from those values. */
+	{
+		const uint32_t bps = g->bytes_per_sector;
+		const uint32_t spc = g->sectors_per_cluster;
+		if ((bps != 512 && bps != 1024 && bps != 2048 && bps != 4096) || (spc & (spc - 1)) != 0)
+			return VC_ERR_FORMAT;
+		if ((uint64_t) bps * spc > 65536u || g->reserved == 0 || g->fats > 4 || g->fat_size_sectors == 0)
+			return VC_ERR_FORMAT;
+		if (g->fat32 ? (g->root_cluster < 2 || g->root_cluster > 0x0FFFFFF6u) : g->root_entries == 0)
+			return VC_ERR_FORMAT;
+	}
 
 	g->cluster_size = g->bytes_per_sector * g->sectors_per_cluster;
 	g->fat_offset = (uint64_t) g->reserved * g->bytes_per_sector;
@@ -780,14 +896,45 @@ static int fat_load_geom (VcVolume *volume, FatGeom *g)
 	uint32_t used = g->reserved + g->fats * g->fat_size_sectors + rootSecs;
 	uint32_t dataSecs = totalSecs > used ? totalSecs - used : 0;
 	uint32_t clusters = g->sectors_per_cluster ? dataSecs / g->sectors_per_cluster : 0;
+	g->clusters = clusters;
 	/* MS FAT: CountOfClusters < 4085 is FAT12, not the OEM "FAT16" string. */
 	if (!g->fat32 && clusters < 4085u)
 		g->fat12 = 1;
+	/* Reserved area, FATs, root folder and at least one cluster inside the
+	 * volume; the FAT long enough to hold the root cluster's entry. */
+	const uint64_t vsize = vc_size (volume);
+	if (g->data_offset >= vsize || g->cluster_size > vsize - g->data_offset)
+		return VC_ERR_FORMAT;
+	if (g->fat32)
+	{
+		const uint64_t fatEntries = (uint64_t) g->fat_size_sectors * g->bytes_per_sector / 4;
+		const uint64_t heapClusters = (vsize - g->data_offset) / g->cluster_size;
+		if (g->root_cluster >= fatEntries || g->root_cluster > heapClusters + 1)
+			return VC_ERR_FORMAT;
+	}
 	return VC_OK;
 }
 
 /* fat_next's answer when the FAT itself cannot be read. Never a valid link,
  * never free (0), and fat_step turns it into VC_ERR_IO (#50). */
+/* A healthy filesystem this app does not read, not a damaged FAT. Only asked
+ * once the boot sector has failed the FAT checks. NTFS has its name in the
+ * boot sector; ext2/3/4 have a magic number in the superblock at 1024. */
+static bool other_filesystem (VcVolume *volume)
+{
+	uint8_t oem[8];
+	uint8_t magic[2];
+	if (vc_read (volume, 3, oem, sizeof (oem)) == VC_OK && memcmp (oem, "NTFS    ", 8) == 0)
+		return true;
+	return vc_read (volume, 1024 + 56, magic, sizeof (magic)) == VC_OK && u16le (magic) == 0xEF53u;
+}
+
+static int fat_load_geom (VcVolume *volume, FatGeom *g)
+{
+	int rc = fat_parse_geom (volume, g);
+	return rc == VC_ERR_FORMAT && other_filesystem (volume) ? VC_ERR_UNSUPPORTED : rc;
+}
+
 static const uint32_t VC_FAT_READ_FAILED = 0xFFFFFFFFu;
 
 static uint32_t fat12_get (VcVolume *volume, const FatGeom *g, uint32_t cluster)
@@ -868,9 +1015,6 @@ static int fat_step (VcVolume *volume, const FatGeom *g, uint32_t maxc, uint32_t
 	return VC_OK;
 }
 
-/* FAT32 max file is 4 GiB-1. 512-byte clusters need ~8M hops; 16M is headroom. */
-enum { VC_FAT_MAX_HOPS = 1 << 24 };
-
 static int file_size64 (FILE *f, uint64_t *out)
 {
 	if (!f || !out)
@@ -902,6 +1046,7 @@ static int fat_read_chain (VcVolume *volume, const FatGeom *g, uint32_t start, v
 	const uint32_t maxc = fat_max_cluster (volume, g);
 	if (start < 2 || start > maxc)
 		return VC_ERR_DAMAGED;
+	std::vector<uint32_t> list;
 	uint32_t cluster = start;
 	for (uint32_t hops = 0;; ++hops)
 	{
@@ -912,16 +1057,24 @@ static int fat_read_chain (VcVolume *volume, const FatGeom *g, uint32_t start, v
 		out.resize (at + g->cluster_size);
 		if (vc_read (volume, offset, &out[at], g->cluster_size) != VC_OK)
 			return VC_ERR_IO;
-		if (chain)
-			chain->push_back (cluster);
+		list.push_back (cluster);
 		uint32_t next = 0;
 		int rc = fat_step (volume, g, maxc, cluster, &next);
 		if (rc != VC_OK)
 			return rc;
 		if (fat_is_eof (g, next))
-			return VC_OK;
+			break;
 		cluster = next;
 	}
+	/* A chain that names one cluster twice loops (#18): it would be read,
+	 * and later written, as two different parts of the folder. */
+	std::vector<uint32_t> sorted (list);
+	std::sort (sorted.begin (), sorted.end ());
+	if (std::adjacent_find (sorted.begin (), sorted.end ()) != sorted.end ())
+		return VC_ERR_DAMAGED;
+	if (chain)
+		*chain = list;
+	return VC_OK;
 }
 
 static int fat_load_root (VcVolume *volume, const FatGeom *g, vc_bytes &dir)
@@ -954,12 +1107,34 @@ static void lfn_piece (const uint8_t *e, uint16_t *out13)
  * where `at` is the short entry's byte offset and `from` the first long-name
  * slot that belongs to it (== at without one). Return false to stop. Dot
  * entries and volume labels are not visited. */
+static uint8_t fat_lfn_checksum (const uint8_t *short11);
+
+/* Visit every live entry of a directory buffer: visit (entry, from, at)
+ * where `at` is the short entry's byte offset and `from` the first long-name
+ * slot that belongs to it (== at without one). Return false to stop. Dot
+ * entries and volume labels are not visited.
+ *
+ * A long name belongs to the short entry only when its slots run N..1 in
+ * order, the first has the 0x40 "last" flag, and every slot carries the
+ * checksum of that short entry's 8.3 name (#52). Otherwise the slots are
+ * orphans (a damaged folder, or a tool that does not know long names
+ * renamed the file) and the entry is shown under its 8.3 name, as the
+ * FAT spec and desktop systems do. */
 template <class F>
 static void fat_walk_dir (const uint8_t *dir, size_t bytes, F visit)
 {
 	uint16_t lfn[260];
 	memset (lfn, 0, sizeof (lfn));
 	size_t lfnStart = (size_t) -1;
+	int lfnNext = 0;      /* sequence number the next slot must carry, 0 = none expected */
+	uint8_t lfnSum = 0;
+	bool lfnOk = false;
+	auto drop = [&] () {
+		memset (lfn, 0, sizeof (lfn));
+		lfnStart = (size_t) -1;
+		lfnNext = 0;
+		lfnOk = false;
+	};
 	VcDirEntry e;
 	for (size_t i = 0; i + 32 <= bytes; i += 32)
 	{
@@ -968,8 +1143,7 @@ static void fat_walk_dir (const uint8_t *dir, size_t bytes, F visit)
 			break;
 		if (first == 0xE5)
 		{
-			memset (lfn, 0, sizeof (lfn));
-			lfnStart = (size_t) -1;
+			drop ();
 			continue;
 		}
 
@@ -979,14 +1153,24 @@ static void fat_walk_dir (const uint8_t *dir, size_t bytes, F visit)
 			int seq = first & 0x3F;
 			if (seq == 0 || seq > 20)
 			{
-				memset (lfn, 0, sizeof (lfn));
-				lfnStart = (size_t) -1;
+				drop ();
 				continue;
 			}
-			if (lfnStart == (size_t) -1)
-				lfnStart = i;
 			if (first & 0x40)
-				memset (lfn, 0, sizeof (lfn));
+			{
+				/* Start of a run (the highest piece comes first on disk). */
+				drop ();
+				lfnStart = i;
+				lfnSum = dir[i + 13];
+				lfnOk = true;
+			}
+			else if (!lfnOk || seq != lfnNext || dir[i + 13] != lfnSum)
+			{
+				/* Out of order, or another name's slot: the run is broken. */
+				drop ();
+				continue;
+			}
+			lfnNext = seq - 1;
 			uint16_t piece[13];
 			lfn_piece (&dir[i], piece);
 			memcpy (lfn + (seq - 1) * 13, piece, sizeof (piece));
@@ -994,10 +1178,12 @@ static void fat_walk_dir (const uint8_t *dir, size_t bytes, F visit)
 		}
 		if ((attr & 0x08) || dir[i] == '.')
 		{
-			memset (lfn, 0, sizeof (lfn));
-			lfnStart = (size_t) -1;
+			drop ();
 			continue;
 		}
+
+		if (lfnStart != (size_t) -1 && (!lfnOk || lfnNext != 0 || lfnSum != fat_lfn_checksum (&dir[i])))
+			drop (); /* incomplete run, or the checksum names another 8.3 entry */
 
 		memset (&e, 0, sizeof (e));
 		if (lfn[0])
@@ -1029,8 +1215,7 @@ static void fat_walk_dir (const uint8_t *dir, size_t bytes, F visit)
 		e.dos_time = u16le (&dir[i + 22]);
 		e.dos_date = u16le (&dir[i + 24]);
 		const size_t from = lfnStart == (size_t) -1 ? i : lfnStart;
-		memset (lfn, 0, sizeof (lfn));
-		lfnStart = (size_t) -1;
+		drop ();
 		if (!visit (e, from, i))
 			break;
 	}
@@ -1206,7 +1391,7 @@ int vc_list_dir (VcVolume *volume, const char *path, VcDirEntry *entries, int ma
 	return vc_list_dir_from (volume, path, entries, max_entries, 0);
 }
 
-int vc_list_dir_from (VcVolume *volume, const char *path, VcDirEntry *entries, int max_entries, int skip)
+static int vc_list_dir_from_unguarded (VcVolume *volume, const char *path, VcDirEntry *entries, int max_entries, int skip)
 {
 	VC_ENTER_RC (volume);
 	if (!volume || !entries || max_entries <= 0 || skip < 0)
@@ -1263,12 +1448,21 @@ static int fat_copy_file (VcVolume *volume, const VcDirEntry *entry, void *buffe
 	if (entry->first_cluster < 2)
 		return VC_ERR_FORMAT;
 
+	/* Every link checked and every cluster visited once (#18): a link out
+	 * of range, to a free cluster, or back into the chain is damage, not
+	 * more file. It used to follow any link and stop only on a hop count. */
+	const uint32_t maxc = fat_max_cluster (volume, &geom);
+	if (entry->first_cluster > maxc)
+		return VC_ERR_DAMAGED;
+	std::vector<bool> visited ((size_t) maxc + 1, false);
 	uint32_t cluster = entry->first_cluster;
 	size_t written = 0;
-	int hops = 0;
 	vc_bytes chunk (geom.cluster_size);
-	while (remaining && cluster >= 2 && !fat_is_eof (&geom, cluster) && hops++ < VC_FAT_MAX_HOPS)
+	while (remaining)
 	{
+		if (visited[cluster])
+			return VC_ERR_DAMAGED;
+		visited[cluster] = true;
 		if (vc_cancel_requested (volume))
 			return VC_ERR_CANCELLED;
 		uint64_t offset = geom.data_offset + (uint64_t) (cluster - 2) * geom.cluster_size;
@@ -1295,14 +1489,22 @@ static int fat_copy_file (VcVolume *volume, const VcDirEntry *entry, void *buffe
 		remaining -= n;
 		if (entry->size)
 			vc_progress_tick ((int) (((entry->size - remaining) * 100ull) / entry->size), "Reading file");
-		cluster = fat_next (volume, &geom, cluster);
+		if (remaining == 0)
+			break;
+		uint32_t next = 0;
+		int src = fat_step (volume, &geom, maxc, cluster, &next);
+		if (src != VC_OK)
+			return src;
+		if (fat_is_eof (&geom, next))
+			return VC_ERR_DAMAGED; /* the chain ends before the file does */
+		cluster = next;
 	}
 	if (out_size && !dest)
 		*out_size = written;
 	return remaining ? VC_ERR_IO : VC_OK;
 }
 
-int vc_read_file (VcVolume *volume, const char *path, void *buffer, size_t buffer_size, size_t *out_size)
+static int vc_read_file_unguarded (VcVolume *volume, const char *path, void *buffer, size_t buffer_size, size_t *out_size)
 {
 	if (out_size)
 		*out_size = 0;
@@ -1322,7 +1524,7 @@ int vc_read_file (VcVolume *volume, const char *path, void *buffer, size_t buffe
 	return fat_copy_file (volume, &entry, buffer, buffer_size, out_size, nullptr);
 }
 
-int vc_export_file (VcVolume *volume, const char *path, const char *dest_path)
+static int vc_export_file_unguarded (VcVolume *volume, const char *path, const char *dest_path, uint64_t max_bytes = 0)
 {
 	VC_ENTER_RC (volume);
 	if (!volume || !path || !dest_path)
@@ -1331,7 +1533,7 @@ int vc_export_file (VcVolume *volume, const char *path, const char *dest_path)
 	if (ex < 0)
 		return ex;
 	if (ex)
-		return vc_exfat_export (volume, path, dest_path);
+		return vc_exfat_export (volume, path, dest_path, max_bytes);
 
 	VcDirEntry entry;
 	int rc = fat_find_path (volume, path, &entry);
@@ -1339,6 +1541,8 @@ int vc_export_file (VcVolume *volume, const char *path, const char *dest_path)
 		return rc;
 	if (entry.is_dir)
 		return VC_ERR_UNSUPPORTED;
+	if (max_bytes && entry.size > max_bytes)
+		return VC_ERR_TOO_LARGE;
 
 	FILE *out = fopen (dest_path, "wb");
 	if (!out)
@@ -1346,6 +1550,8 @@ int vc_export_file (VcVolume *volume, const char *path, const char *dest_path)
 	rc = fat_copy_file (volume, &entry, nullptr, 0, nullptr, out);
 	if (fclose (out) != 0 && rc == VC_OK)
 		rc = VC_ERR_IO;
+	if (rc != VC_OK)
+		vc_discard_partial (dest_path);
 	return rc;
 }
 
@@ -1366,6 +1572,11 @@ static uint32_t fat_max_cluster (VcVolume *volume, const FatGeom *g)
 	if (sz <= g->data_offset + g->cluster_size)
 		return 2;
 	uint32_t clusters = (uint32_t) ((sz - g->data_offset) / g->cluster_size);
+	/* The filesystem can be smaller than the volume (Volume Expander grows the
+	 * container, not a FAT inside it). Its FAT has no entries past its own
+	 * last cluster, so nothing beyond that may be counted or allocated. */
+	if (clusters > g->clusters)
+		clusters = g->clusters;
 	uint32_t maxc = clusters + 1;
 	if (g->fat12 && maxc > 0xFF4u)
 		maxc = 0xFF4u;
@@ -2065,7 +2276,7 @@ static int fat_remove_named (VcVolume *volume, const FatGeom *g, FatDir &d, cons
  * Order (#22 #51 #84): allocate, write the data, flush, then add the name
  * and flush. Any failure before the name frees every allocated cluster; a
  * failed name write frees them only once the old directory is back. */
-int vc_import_file (VcVolume *volume, const char *dest_dir, const char *src_path, const char *dest_name)
+static int vc_import_file_unguarded (VcVolume *volume, const char *dest_dir, const char *src_path, const char *dest_name)
 {
 	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
@@ -2190,7 +2401,7 @@ int vc_import_file (VcVolume *volume, const char *dest_dir, const char *src_path
 	return rc;
 }
 
-int vc_delete_file (VcVolume *volume, const char *path)
+static int vc_delete_file_unguarded (VcVolume *volume, const char *path)
 {
 	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
@@ -2232,7 +2443,7 @@ int vc_delete_file (VcVolume *volume, const char *path)
 /* Order (#51 #84): write the new folder's cluster, mark it used, flush, then
  * add the name. A failure before the name frees the cluster; a failed name
  * write frees it only once the old directory is back. */
-int vc_mkdir (VcVolume *volume, const char *parent_dir, const char *name)
+static int vc_mkdir_unguarded (VcVolume *volume, const char *parent_dir, const char *name)
 {
 	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
@@ -2307,7 +2518,7 @@ int vc_mkdir (VcVolume *volume, const char *parent_dir, const char *name)
 	return rc;
 }
 
-int vc_rmdir (VcVolume *volume, const char *path)
+static int vc_rmdir_unguarded (VcVolume *volume, const char *path)
 {
 	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
@@ -2365,7 +2576,7 @@ int vc_rmdir (VcVolume *volume, const char *path)
  * changes are one write. Otherwise the new name is written and flushed
  * first, then the old one is dropped. The short entry keeps its attributes,
  * times, cluster and size. */
-int vc_rename (VcVolume *volume, const char *path, const char *new_name)
+static int vc_rename_unguarded (VcVolume *volume, const char *path, const char *new_name)
 {
 	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
@@ -2467,7 +2678,82 @@ int vc_rename (VcVolume *volume, const char *path, const char *new_name)
 	return rc;
 }
 
-int vc_wipe_free_space (VcVolume *volume)
+/* Free clusters, read from the FAT itself. The FAT32 FSInfo count is only a
+ * hint and can be stale, so it is not used. */
+static int fat_count_free (VcVolume *volume, const FatGeom *g, uint64_t *total, uint64_t *free_bytes)
+{
+	const uint32_t maxc = fat_max_cluster (volume, g);
+	const uint64_t fatBytes = (uint64_t) g->fat_size_sectors * g->bytes_per_sector;
+	uint64_t free_n = 0;
+	if (g->fat12)
+	{
+		for (uint32_t c = 2; c <= maxc; ++c)
+		{
+			uint32_t v = fat12_get (volume, g, c);
+			if (v == VC_FAT_READ_FAILED)
+				return VC_ERR_IO;
+			if (v == 0)
+				++free_n;
+		}
+	}
+	else
+	{
+		const uint32_t width = g->fat32 ? 4 : 2;
+		const uint64_t end = ((uint64_t) maxc + 1) * width;
+		if (end > fatBytes)
+			return VC_ERR_FORMAT;
+		vc_bytes buf (64 * 1024);
+		for (uint64_t at = 0; at < end; at += buf.size ())
+		{
+			if (vc_cancel_requested (volume))
+				return VC_ERR_CANCELLED;
+			const size_t n = (size_t) std::min <uint64_t> (buf.size (), end - at);
+			if (vc_read (volume, g->fat_offset + at, &buf[0], n) != VC_OK)
+				return VC_ERR_IO;
+			for (size_t i = at == 0 ? 2 * width : 0; i < n; i += width)
+			{
+				if ((g->fat32 ? (u32le (&buf[i]) & 0x0FFFFFFFu) : u16le (&buf[i])) == 0)
+					++free_n;
+			}
+		}
+	}
+	*total = (uint64_t) (maxc - 1) * g->cluster_size;
+	*free_bytes = free_n * g->cluster_size;
+	return VC_OK;
+}
+
+static int vc_space_unguarded (VcVolume *volume, uint64_t *total_bytes, uint64_t *free_bytes)
+{
+	VC_ENTER_RC (volume);
+	if (!total_bytes || !free_bytes)
+		return VC_ERR_ARGUMENT;
+	if (!volume->space_known)
+	{
+		uint64_t total = 0, avail = 0;
+		int rc = vc_exfat_probe (volume);
+		if (rc < 0)
+			return rc;
+		if (rc)
+			rc = vc_exfat_space (volume, &total, &avail);
+		else
+		{
+			FatGeom geom;
+			rc = fat_load_geom (volume, &geom);
+			if (rc == VC_OK)
+				rc = fat_count_free (volume, &geom, &total, &avail);
+		}
+		if (rc != VC_OK)
+			return rc;
+		volume->space_total = total;
+		volume->space_free = avail;
+		volume->space_known = true;
+	}
+	*total_bytes = volume->space_total;
+	*free_bytes = volume->space_free;
+	return VC_OK;
+}
+
+static int vc_wipe_free_space_unguarded (VcVolume *volume)
 {
 	VC_ENTER_RC (volume);
 	int wr = fat_writable (volume);
@@ -2808,6 +3094,84 @@ static int BuildHeader (
  * lives only in this call and is wiped with the cipher objects. */
 static const size_t kFillChunk = 4u * 1024u * 1024u;
 
+/* Experimental: during the full-format fill only, encrypt each chunk on
+ * every online core (up to kFillMaxThreads) instead of the pool's two phone
+ * workers. Serpent, Twofish and cascades are CPU-bound there; AES is already
+ * limited by storage. The pool keeps its two workers for normal use, so this
+ * costs battery and heat only while a full format runs. */
+static const size_t kFillMaxThreads = 8;
+
+/* AES on its own, with AES instructions: one core already encrypts faster
+ * than phone storage writes, and more threads only slow the writer down
+ * (Pixel 10a, 256 MiB: 1 thread 250 MiB/s, 2 235, 8 200). */
+static bool storage_limited_cipher (const VeraCrypt::EncryptionAlgorithm &ea)
+{
+	const CipherList &ciphers = ea.GetCiphers ();
+	return ciphers.size () == 1 && typeid (*ciphers.front ()) == typeid (CipherAES)
+		&& ciphers.front ()->IsHwSupportAvailable ();
+}
+
+static size_t format_fill_threads (const VeraCrypt::EncryptionAlgorithm &ea)
+{
+	const char *env = getenv ("VC_FORMAT_FILL_THREADS"); /* bench/test override */
+	if (!(env && env[0]) && storage_limited_cipher (ea))
+		return 1;
+	long n = env && env[0] ? strtol (env, nullptr, 10) : sysconf (_SC_NPROCESSORS_ONLN);
+	if (n < 1)
+		n = 1;
+	if ((size_t) n > kFillMaxThreads)
+		n = (long) kFillMaxThreads;
+	return (size_t) n;
+}
+
+/* Same bytes as ea->EncryptSectors: XTS data units are independent, so a
+ * chunk split at unit boundaries encrypts identically. */
+static bool encrypt_units_parallel (const EncryptionMode &mode, uint8 *buf, uint64 firstUnit,
+	uint64 units, size_t unitSize, size_t threads)
+{
+	if (threads <= 1 || units < threads * 64)
+	{
+		mode.EncryptSectorsCurrentThread (buf, firstUnit, units, unitSize);
+		return true;
+	}
+	std::atomic <bool> failed {false};
+	auto work = [&mode, &failed, buf, firstUnit, unitSize] (uint64 from, uint64 count)
+	{
+		try
+		{
+			mode.EncryptSectorsCurrentThread (buf + from * unitSize, firstUnit + from, count, unitSize);
+		}
+		catch (...)
+		{
+			failed.store (true);
+		}
+	};
+	std::vector <std::thread> pool;
+	const uint64 per = units / threads, extra = units % threads;
+	uint64 at = 0;
+	for (size_t t = 0; t < threads; ++t)
+	{
+		const uint64 count = per + (t < extra ? 1 : 0);
+		if (t + 1 == threads)
+			work (at, count);
+		else
+		{
+			try
+			{
+				pool.emplace_back (work, at, count);
+			}
+			catch (...)
+			{
+				work (at, count); /* no thread: do it here */
+			}
+		}
+		at += count;
+	}
+	for (std::thread &th : pool)
+		th.join ();
+	return !failed.load ();
+}
+
 static int format_fill_data_area (VcVolume *volume, uint64_t dataBytes, uint64_t skipStart, uint64_t skipEnd)
 {
 	if (!volume || !volume->volume || dataBytes == 0)
@@ -2841,6 +3205,7 @@ static int format_fill_data_area (VcVolume *volume, uint64_t dataBytes, uint64_t
 
 	/* bufs outlive pending, so an early return still joins the write
 	 * before its buffer is freed. */
+	const size_t fillThreads = format_fill_threads (*ea);
 	SecureBuffer buf0 (kFillChunk), buf1 (kFillChunk);
 	SecureBuffer *bufs[2] = { &buf0, &buf1 };
 	std::future <void> pending;
@@ -2874,7 +3239,8 @@ static int format_fill_data_area (VcVolume *volume, uint64_t dataBytes, uint64_t
 			const uint64_t hostOffset = dataOffset + pos;
 			uint8 *buf = bufs[which]->Ptr ();
 			memset (buf, 0, len);
-			ea->EncryptSectors (buf, hostOffset / unit, len / unit, unit);
+			if (!encrypt_units_parallel (*ea->GetMode (), buf, hostOffset / unit, len / unit, unit, fillThreads))
+				return VC_ERR_IO;
 			if (pending.valid ())
 				pending.get ();
 			pending = std::async (std::launch::async, [file, buf, len, hostOffset] ()
@@ -2938,11 +3304,17 @@ int vc_create_volume (const VcCreateOptions *options)
 {
 	if (!options || !options->path || options->size_bytes < 2ull * 1024ull * 1024ull)
 		return VC_ERR_ARGUMENT;
+	if (!pim_ok (options->pim) || (options->hidden_size_bytes > 0 && !pim_ok (options->hidden_pim)))
+		return VC_ERR_ARGUMENT;
 	const char *pw = options->password ? options->password : "";
 	size_t pwLen = options->password_len;
 	if (!pwLen && options->password)
 		pwLen = strlen (options->password);
 	if (pwLen == 0 && options->keyfile_count == 0)
+		return VC_ERR_ARGUMENT;
+	/* Desktop VeraCrypt caps passwords at 128 UTF-8 bytes. Say so as a bad
+	 * argument, not as a wrong password. */
+	if (pwLen > VolumePassword::MaxSize)
 		return VC_ERR_ARGUMENT;
 
 	const uint64 hiddenSize = options->hidden_size_bytes;
@@ -2954,9 +3326,13 @@ int vc_create_volume (const VcCreateOptions *options)
 	{
 		if (hiddenSize < 2ull * 1024ull * 1024ull)
 			return VC_ERR_ARGUMENT;
-		if (hiddenSize + TC_TOTAL_VOLUME_HEADERS_SIZE + 2ull * 1024ull * 1024ull > options->size_bytes)
+		/* Written so a huge hiddenSize cannot wrap around and pass. */
+		const uint64 reserve = TC_TOTAL_VOLUME_HEADERS_SIZE + 2ull * 1024ull * 1024ull;
+		if (options->size_bytes < reserve || hiddenSize > options->size_bytes - reserve)
 			return VC_ERR_ARGUMENT;
 		if (hiddenPwLen == 0 && options->hidden_keyfile_count == 0)
+			return VC_ERR_ARGUMENT;
+		if (hiddenPwLen > VolumePassword::MaxSize)
 			return VC_ERR_ARGUMENT;
 	}
 
@@ -3009,6 +3385,11 @@ int vc_create_volume (const VcCreateOptions *options)
 			shared_ptr <KeyfileList> hiddenKeys = MakeKeyfilesFrom (options->hidden_keyfiles, options->hidden_keyfile_count);
 			if (hiddenKeys)
 				hiddenPassword = Keyfile::ApplyListToPassword (hiddenKeys, hiddenPassword);
+			/* #38: the same secret would always open the outer volume and
+			 * still decrypt the nested header. Refuse before any header is
+			 * written (the file is created only below). */
+			if (same_secret (*password, *hiddenPassword))
+				return VC_ERR_NESTED_SAME;
 			shared_ptr <Pkcs5Kdf> hiddenKdf = FindKdf (
 				options->kdf && options->kdf[0] ? options->kdf : "HMAC-SHA-512");
 			const char *hiddenCipher = options->cipher && options->cipher[0] ? options->cipher : "AES(Twofish(Serpent))";
@@ -3056,7 +3437,12 @@ int vc_create_volume (const VcCreateOptions *options)
 		/* Full format covers the whole outer data area, including the nested
 		 * volume. The nested call only writes its filesystem on top. Skipping
 		 * that region leaves a zero hole where the nested volume sits. */
-		const int outerFull = options->full_format != 0 ? 1 : 0;
+		/* #43: with a nested volume, quick format is not an option. A quick
+		 * outer format left the space around the nested volume as zeros, so
+		 * the nested ciphertext stood out by offset and size without any
+		 * password. The outer data area is always filled with random
+		 * ciphertext first. */
+		const int outerFull = (options->full_format != 0 || hiddenSize > 0) ? 1 : 0;
 		rc = FormatOpened (options->path, pw, pwLen, options->pim,
 			options->keyfiles, options->keyfile_count, outerDataSize, useExfat,
 			outerFull, 0, 0);
@@ -3111,6 +3497,11 @@ static shared_ptr <Volume> OpenWritableVolume (const char *path, const char *pas
 		VolumeType::Unknown,
 		useBackup != 0,
 		false);
+	if (!volume_geometry_ok (volume))
+	{
+		volume->Close ();
+		throw ParameterIncorrect (SRC_POS);
+	}
 	return volume;
 }
 
@@ -3120,6 +3511,22 @@ extern "C" void vc_testing_set_header_fault (int fault)
 {
 	g_headerFault.store (fault);
 }
+static std::atomic <int> g_headerDie (-1);
+static std::atomic <int> g_headerDieStep (0);
+extern "C" void vc_testing_die_in_header_write (int point)
+{
+	g_headerDieStep.store (0);
+	g_headerDie.store (point);
+}
+static void HeaderDieStep (const File *file, const ConstBufferPtr *bytes)
+{
+	const int at = g_headerDieStep.fetch_add (1);
+	if (g_headerDie.load () != at)
+		return;
+	if (file)
+		file->Write (ConstBufferPtr (bytes->Get (), 256));
+	raise (SIGKILL);
+}
 static bool HeaderFault (int which)
 {
 	int expected = which;
@@ -3127,6 +3534,7 @@ static bool HeaderFault (int which)
 }
 #else
 static inline bool HeaderFault (int) { return false; }
+static inline void HeaderDieStep (const File *, const ConstBufferPtr *) {}
 #endif
 
 static void SeekHeaderSlot (const File &file, int offset)
@@ -3141,7 +3549,9 @@ static bool WriteHeaderSlot (const File &file, int offset, const ConstBufferPtr 
 {
 	try
 	{
+		HeaderDieStep (nullptr, nullptr);
 		SeekHeaderSlot (file, offset);
+		HeaderDieStep (&file, &bytes);
 		file.Write (bytes);
 		file.Flush ();
 		return true;
@@ -3216,7 +3626,10 @@ static int CommitHeaders (const File &file, int primaryOffset, const ConstBuffer
 			&& !HeaderFault (VC_FAULT_READBACK);
 	}
 	if (ok)
+	{
+		HeaderDieStep (nullptr, nullptr);
 		return VC_OK;
+	}
 
 	/* Roll back: primary first (it decides which password opens the
 	 * volume), then the backup slot. Best effort; the caller still gets an
@@ -3267,7 +3680,7 @@ static int ReEncryptOpened (shared_ptr <Volume> volume, const VolumePassword &pa
 
 int vc_change_header (const VcChangeHeaderOptions *options)
 {
-	if (!options || !options->path)
+	if (!options || !options->path || !pim_ok (options->pim) || !pim_ok (options->new_pim))
 		return VC_ERR_ARGUMENT;
 	const char *pw = options->password ? options->password : "";
 	size_t pwLen = options->password_len;
@@ -3284,8 +3697,14 @@ int vc_change_header (const VcChangeHeaderOptions *options)
 	}
 	if (newLen == 0 && options->new_keyfile_count == 0)
 		return VC_ERR_ARGUMENT;
+	if (newLen > VolumePassword::MaxSize)
+		return VC_ERR_ARGUMENT;
 	try
 	{
+		/* Header tools write key material: refuse on a broken build, exactly
+		 * like open and create. */
+		if (ensure_official_self_test () != VC_OK)
+			return VC_ERR_SELFTEST;
 		WorkerUse workers;
 		shared_ptr <Volume> volume = OpenWritableVolume (options->path, pw, pwLen, options->pim,
 			options->keyfiles, options->keyfile_count, options->use_backup_header);
@@ -3323,12 +3742,14 @@ int vc_backup_headers (const char *volume_path, const char *backup_path,
 	const char *password, size_t password_len, int pim,
 	const char *const *keyfiles, size_t keyfile_count)
 {
-	if (!volume_path || !backup_path)
+	if (!volume_path || !backup_path || !pim_ok (pim))
 		return VC_ERR_ARGUMENT;
 	if (!password_len && password)
 		password_len = strlen (password);
 	try
 	{
+		if (ensure_official_self_test () != VC_OK)
+			return VC_ERR_SELFTEST;
 		WorkerUse workers;
 		shared_ptr <Volume> volume = OpenWritableVolume (volume_path, password ? password : "",
 			password_len, pim, keyfiles, keyfile_count, 0);
@@ -3375,16 +3796,36 @@ int vc_backup_headers (const char *volume_path, const char *backup_path,
 	}
 }
 
+/* VolumeHeader keeps the master key private. Its data-area cipher is keyed
+ * with it, so two headers share a master key exactly when they encrypt the
+ * same test sector the same way. */
+static bool same_master_key (const shared_ptr <VolumeHeader> &a, const shared_ptr <VolumeHeader> &b)
+{
+	shared_ptr <VeraCrypt::EncryptionAlgorithm> ea = a ? a->GetEncryptionAlgorithm () : shared_ptr <VeraCrypt::EncryptionAlgorithm> ();
+	shared_ptr <VeraCrypt::EncryptionAlgorithm> eb = b ? b->GetEncryptionAlgorithm () : shared_ptr <VeraCrypt::EncryptionAlgorithm> ();
+	if (!ea || !eb || ea->GetName (true) != eb->GetName (true))
+		return false;
+	const size_t unit = ENCRYPTION_DATA_UNIT_SIZE;
+	SecureBuffer x (unit * 2), y (unit * 2);
+	for (size_t i = 0; i < x.Size (); ++i)
+		x.Ptr ()[i] = y.Ptr ()[i] = (uint8) i;
+	ea->EncryptSectors (x.Ptr (), 1, 2, unit);
+	eb->EncryptSectors (y.Ptr (), 1, 2, unit);
+	return memcmp (x.Ptr (), y.Ptr (), x.Size ()) == 0;
+}
+
 int vc_restore_headers (const char *volume_path, const char *backup_path,
 	const char *password, size_t password_len, int pim,
 	const char *const *keyfiles, size_t keyfile_count)
 {
-	if (!volume_path)
+	if (!volume_path || !pim_ok (pim))
 		return VC_ERR_ARGUMENT;
 	if (!password_len && password)
 		password_len = strlen (password);
 	try
 	{
+		if (ensure_official_self_test () != VC_OK)
+			return VC_ERR_SELFTEST;
 		WorkerUse workers;
 		shared_ptr <VolumePassword> pw (new VolumePassword (
 			reinterpret_cast <const uint8 *> (password ? password : ""), password_len));
@@ -3456,6 +3897,45 @@ int vc_restore_headers (const char *volume_path, const char *backup_path,
 		else
 			found.reset (new VolumeLayoutV2Normal ());
 
+		File volume;
+		volume.Open (volume_path, File::OpenReadWrite, File::ShareNone);
+		const uint64 hostSize = volume.Length ();
+
+		/* Check before writing anything. (1) The header must describe a data
+		 * area that fits this file, between the header groups. A backup of
+		 * a bigger or smaller volume fails here. */
+		if (!data_area_fits (hostSize, header->GetEncryptedAreaStart (), header->GetVolumeDataSize (),
+			header->GetSectorSize ()))
+			return VC_ERR_FORMAT;
+
+		/* (2) If the slot we are about to overwrite still opens with this
+		 * password, it must hold the same master key. Otherwise the backup
+		 * belongs to another volume and writing it would make this volume's
+		 * data unreadable for good. */
+		{
+			SecureBuffer current (TC_VOLUME_HEADER_SIZE);
+			const int primaryOff = found->GetHeaderOffset ();
+			if (primaryOff >= 0)
+				volume.SeekAt ((uint64) primaryOff);
+			else
+				volume.SeekEnd (primaryOff);
+			if (volume.Read (current) == TC_VOLUME_HEADER_SIZE)
+			{
+				shared_ptr <VolumeLayout> probe (new VolumeLayoutV2Normal ());
+				shared_ptr <VolumeHeader> live = probe->GetHeader ();
+				if (live->Decrypt (current, *pw, pim, shared_ptr <Pkcs5Kdf> (),
+					probe->GetSupportedKeyDerivationFunctions (),
+					probe->GetSupportedEncryptionAlgorithms (),
+					probe->GetSupportedEncryptionModes ()))
+				{
+					if (!same_master_key (live, header)
+						|| live->GetEncryptedAreaStart () != header->GetEncryptedAreaStart ()
+						|| live->GetVolumeDataSize () != header->GetVolumeDataSize ())
+						return VC_ERR_FORMAT;
+				}
+			}
+		}
+
 		shared_ptr <Pkcs5Kdf> kdf = header->GetPkcs5Kdf ();
 		/* Build both headers before touching the volume (issue #41). */
 		const bool hasBackup = found->HasBackupHeader ();
@@ -3473,8 +3953,6 @@ int vc_restore_headers (const char *volume_path, const char *backup_path,
 				return rc;
 		}
 
-		File volume;
-		volume.Open (volume_path, File::OpenReadWrite, File::ShareNone);
 		rc = CommitHeaders (volume, found->GetHeaderOffset (), newHeader,
 			hasBackup, found->GetBackupHeaderOffset (), newBackup);
 		volume.Close ();
@@ -3644,4 +4122,81 @@ static int ensure_official_self_test (void)
 		g_self_test_rc = vc_auto_test ();
 	});
 	return g_self_test_rc;
+}
+
+/* Filesystem calls on a decrypted volume parse data the volume's author
+ * controls. Whatever a malformed folder or chain still makes the C++ code
+ * throw (std::bad_alloc first of all) stops at the C boundary as an error
+ * code instead of unwinding into JNI or Swift, which would end the
+ * process with the decrypted volume open (#18). */
+template <class F>
+static int vc_fs_guard (F f)
+{
+	try
+	{
+		return f ();
+	}
+	catch (std::bad_alloc &)
+	{
+		return VC_ERR_MEMORY;
+	}
+	catch (...)
+	{
+		return VC_ERR_IO;
+	}
+}
+
+int vc_list_dir_from (VcVolume *volume, const char *path, VcDirEntry *entries, int max_entries, int skip)
+{
+	return vc_fs_guard ([&] () { return vc_list_dir_from_unguarded (volume, path, entries, max_entries, skip); });
+}
+
+int vc_read_file (VcVolume *volume, const char *path, void *buffer, size_t buffer_size, size_t *out_size)
+{
+	return vc_fs_guard ([&] () { return vc_read_file_unguarded (volume, path, buffer, buffer_size, out_size); });
+}
+
+int vc_export_file (VcVolume *volume, const char *path, const char *dest_path)
+{
+	return vc_fs_guard ([&] () { return vc_export_file_unguarded (volume, path, dest_path); });
+}
+
+int vc_import_file (VcVolume *volume, const char *dest_dir, const char *src_path, const char *dest_name)
+{
+	return vc_fs_guard ([&] () { return vc_import_file_unguarded (volume, dest_dir, src_path, dest_name); });
+}
+
+int vc_delete_file (VcVolume *volume, const char *path)
+{
+	return vc_fs_guard ([&] () { return vc_delete_file_unguarded (volume, path); });
+}
+
+int vc_mkdir (VcVolume *volume, const char *parent_dir, const char *name)
+{
+	return vc_fs_guard ([&] () { return vc_mkdir_unguarded (volume, parent_dir, name); });
+}
+
+int vc_rmdir (VcVolume *volume, const char *path)
+{
+	return vc_fs_guard ([&] () { return vc_rmdir_unguarded (volume, path); });
+}
+
+int vc_rename (VcVolume *volume, const char *path, const char *new_name)
+{
+	return vc_fs_guard ([&] () { return vc_rename_unguarded (volume, path, new_name); });
+}
+
+int vc_wipe_free_space (VcVolume *volume)
+{
+	return vc_fs_guard ([&] () { return vc_wipe_free_space_unguarded (volume); });
+}
+
+int vc_space (VcVolume *volume, uint64_t *total_bytes, uint64_t *free_bytes)
+{
+	return vc_fs_guard ([&] () { return vc_space_unguarded (volume, total_bytes, free_bytes); });
+}
+
+int vc_export_file_max (VcVolume *volume, const char *path, const char *dest_path, uint64_t max_bytes)
+{
+	return vc_fs_guard ([&] () { return vc_export_file_unguarded (volume, path, dest_path, max_bytes); });
 }

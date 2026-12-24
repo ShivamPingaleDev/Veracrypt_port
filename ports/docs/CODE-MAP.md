@@ -1,6 +1,6 @@
 # Code map
 
-Where a change goes in VC Port 0.3.17. The volume bytes are VeraCrypt. The phone code around them is in `ports/`.
+Where a change goes in VC Port 0.3.18. The volume bytes are VeraCrypt. The phone code around them is in `ports/`.
 
 Official `src/` is upstream. Do not edit it for a phone fix. A replacement goes in `ports/overlay/src/`, then `scripts/refresh-overlay.sh`. See [UPSTREAM.md](../UPSTREAM.md).
 
@@ -26,7 +26,7 @@ Official `src/` is upstream. Do not edit it for a phone fix. A replacement goes 
 3. Phone builds cap the pool at two workers. The pool stops when no volume is open and no call is in progress. The next open starts it again.
 4. A change inside the volume (import, delete, mkdir, rename, wipe, transfer) updates the cache file. `vc_flush_volume` writes filesystem metadata while the handle is still open. The UI then copies the cache file back to the URI the person picked.
 5. Dismount, Home, idle, and screen lock save, then close. Panic calls close and does not copy back.
-6. Passwords, PIM, and keyfile bytes live in the session. FOSS builds do not store them behind a fingerprint. `BiometricVault` and `BiometricStore` are the old opt-in path. `ENABLE_BIOMETRIC` is false.
+6. Passwords, PIM, and keyfile bytes live in the session. Nothing stores them behind a fingerprint: that unlock is shelved, and only the wipe of keys an older build may have left remains.
 
 FAT cannot hold one file over 4 GiB. That import returns `VC_ERR_MEMORY`. exFAT is the large-file filesystem. The volume file itself stays a VeraCrypt container a desktop can open.
 
@@ -57,7 +57,6 @@ Hidden volume is whichever password unlocks. There is no open-time checkbox that
 | `OtgUsb.kt` / `OtgScsi.kt` / `OtgBlockStore.kt` / `OtgVolumePanel.kt` | USB disk the person chose. No auto-mount |
 | `VolumeDocumentsProvider.kt` | Optional Files browse. Off until the person ticks it. A seizure leak |
 | `PanicTileService.kt` / `PanicIntents.kt` | "Panic wipe" Quick Settings tile. Runs the in-app panic in-process (no app launch). Panic intents from other apps are ignored |
-| `BiometricVault.kt` | Stored factors for one path. Not built into FOSS |
 | `Hardening.kt` / `SourcePin.kt` / `UpdateChecker.kt` | Offline FOSS build. No Play Integrity |
 | `VcPortTheme.kt` | Two skins. `WorkOverlay` is the only progress UI |
 | `PimEstimator.kt` / `PasswordEntropy.kt` | Helpers. Not a crack-time claim and not Benchmark |
@@ -79,8 +78,8 @@ Hidden volume is whichever password unlocks. There is no open-time checkbox that
 | `ShareSheet.swift` | System share. Locked file goes as-is |
 | `SensitivePaste.swift` | One-shot pasteboard |
 | `SessionIdle.swift` | Same idle rule as Android |
-| `BiometricStore.swift` | Keychain factors. Face ID extra is off |
-| `FossConfig.swift` | Biometrics and whole-disk USB stay off |
+| `BiometricStore.swift` | Erases Keychain factors an older build may have left. Face ID unlock is shelved |
+| `FossConfig.swift` | Whole-disk USB stays off |
 | `VcPortTesting.swift` | In-process tests skip the system pickers |
 
 iPhone has no whole-disk USB. The person picks a file on the stick in Files.

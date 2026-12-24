@@ -131,6 +131,9 @@ class SlowHumanSessionTest {
         val note = File(dir, "memo.txt").apply { writeText("slow-human-note\n") }
         val lora = File(dir, "adapter.lora").apply { writeBytes(ByteArray(4096) { 0xA5.toByte() }) }
 
+        // The files must raise a size that is too small. The default 16 MiB already fits them.
+        rule.onNodeWithTag("create_size").performScrollTo().performTextReplacement("2")
+        rule.waitForIdle()
         rule.activity.testingAddBasketFiles(listOf(photo))
         rule.waitForIdle()
         rule.waitUntil(8_000) {
@@ -204,6 +207,9 @@ class SlowHumanSessionTest {
             mkdirs()
         }
         val photo = File(dir, "photo.jpg").apply { writeBytes(ByteArray(2 * 1024 * 1024) { it.toByte() }) }
+        // The files must raise a size that is too small. The default 16 MiB already fits them.
+        rule.onNodeWithTag("create_size").performScrollTo().performTextReplacement("2")
+        rule.waitForIdle()
         rule.activity.testingAddBasketFiles(listOf(photo))
         rule.waitForIdle()
         rule.waitUntil(8_000) {
