@@ -204,6 +204,17 @@ class Phase5IosTests(unittest.TestCase):
         yml = read("ports/ios/project.yml")
         self.assertIn("IOS_SDK", yml)
 
+    def test_app_icon_is_wired_and_opaque(self) -> None:
+        self.assertIn("ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon", read("ports/ios/project.yml"))
+        icon_set = "ports/ios/VCPort/Assets.xcassets/AppIcon.appiconset/"
+        image = json.loads(read(icon_set + "Contents.json"))["images"][0]
+        png = resolve(icon_set + image["filename"]).read_bytes()
+        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+        size = (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big"))
+        self.assertEqual(size, (1024, 1024))
+        # Colour type 2 is RGB. iOS icons must not have an alpha channel.
+        self.assertEqual(png[25], 2)
+
     def test_altstore_draft_has_empty_download(self) -> None:
         src = json.loads(read("ports/ios/altstore/source.json"))
         self.assertEqual(src["name"], "VC Port")

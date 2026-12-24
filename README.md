@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="ports/docs/logo/vcport-logo.svg" alt="VC Port app icon" width="128" height="128">
+</p>
+
 # VC Port
 
 Open the same **locked files** on your **phone** that you use on a computer with VeraCrypt.
