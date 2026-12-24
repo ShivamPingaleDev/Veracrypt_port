@@ -2,7 +2,9 @@
 
 Release notes by version. The git commit list from Veracrypt_port is in [HISTORY.md](HISTORY.md).
 
-## Unreleased
+## 0.3.18
+
+Alpha. Same `applicationId` as 0.3.17; this install replaces the old one when both are signed with the same key. Not 1.0, not a store build.
 
 - A container too big to copy into app storage now opens, read-only, straight from its own file. Tick Read-only before choosing one to skip the copy for any size. Nothing is written to the file, and its size and modified date stay as they were. If the file changes, is cut short or its drive is ejected while open, reads stop with an error. Saving to such a container is not supported yet, and header tools still need a full copy.
 - Android closes such a container when its drive is ejected.
@@ -20,6 +22,9 @@ Release notes by version. The git commit list from Veracrypt_port is in [HISTORY
 - Fingerprint and face unlock are shelved. They were already off in every build; the code is removed and old saved keys are still erased.
 - Tests: 48,000 random operations on simulated failing USB sticks, with the results saved. The Android unit tests now run on GitHub too.
 - Tests: every cipher goes through every header change, and a header change is killed at each write step.
+- Create: a nested (hidden) volume always uses full format. Quick format left a zero gap that showed where the hidden volume was (#43). The backup header gets its own salt, like desktop VeraCrypt.
+- Header tools, renames, deletes, moves and saves report only what really happened (#41 #44 #55 #64 #80).
+- GitHub Release ships `VCPort-0.3.18.apk` (production build), `VCPort-0.3.18-debug.apk`, and `VCPort-0.3.18-unsigned-preview.ipa`. APKs stay debug-signed previews until you set a release keystore.
 
 ## 0.3.17
 

@@ -22,11 +22,11 @@ More: [SUPPORT.md](SUPPORT.md)
 
 ## Download
 
-**0.3.17** — **stable alpha** (not 1.0, not a store app). The production APK is the release build. The debug APK is a separate file.
+**0.3.18** — **stable alpha** (not 1.0, not a store app). The production APK is the release build. The debug APK is a separate file.
 
 | Phone | What to get |
 | --- | --- |
-| **Android** | [Latest release](https://github.com/ShivamPingaleDev/Veracrypt_port/releases/latest) — `VCPort-0.3.17.apk` is the production build. `VCPort-0.3.17-debug.apk` is the debug build. Both are debug-signed previews. |
+| **Android** | [Latest release](https://github.com/ShivamPingaleDev/Veracrypt_port/releases/latest) — `VCPort-0.3.18.apk` is the production build. `VCPort-0.3.18-debug.apk` is the debug build. Both are debug-signed previews. |
 | **iPhone** | Same page — unsigned IPA; you install with **your Apple ID** via AltStore or SideStore |
 
 On iPhone: download IPA → open in AltStore/SideStore → sign in with your Apple ID → Trust in Settings → open VC Port.  
@@ -63,7 +63,7 @@ You can also **Create** a new locked file. Use the **same password** on a comput
 
 ## Testing and memory protection
 
-These results are for the current source. **They do not cover the 0.3.17 download**, which came out earlier.
+These results are for the current source. **They do not cover the 0.3.17 download or older ones**.
 
 > **Warning: Apple memory tagging has not been tested on real hardware.** The developer has no iPhone or iPad with an A19 chip or later. If you have one, please report what you see.
 
