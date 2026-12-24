@@ -4,6 +4,10 @@ Release notes by version. The git commit list from Veracrypt_port is in [HISTORY
 
 ## Unreleased
 
+- A container too big to copy into app storage now opens, read-only, straight from its own file. Tick Read-only before choosing one to skip the copy for any size. Nothing is written to the file, and its size and modified date stay as they were. If the file changes, is cut short or its drive is ejected while open, reads stop with an error. Saving to such a container is not supported yet, and header tools still need a full copy.
+- Android closes such a container when its drive is ejected.
+- A decrypted copy that fails part-way is zeroed and removed at once on both phones.
+- Tests: `ports/scripts/test_report.py` runs them and saves every result and measurement as files.
 - The Mounted tab shows the free space inside the open container, counted from its own FAT or exFAT bitmap.
 - An NTFS or ext container is named as unsupported instead of looking like a damaged FAT folder.
 - A FAT filesystem smaller than its container (after Volume Expander on a computer) is never written past its own last cluster.

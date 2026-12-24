@@ -599,7 +599,7 @@ index 3043f15..e81caee 100644
              return ARGON2_OPERATION_CANCELLED; // Return cancellation code
          }
 diff --git a/src/Platform/Unix/File.cpp b/ports/overlay/src/Platform/Unix/File.cpp
-index 98108af..5a382bc 100644
+index 98108af..5f00dad 100644
 --- a/src/Platform/Unix/File.cpp
 +++ b/ports/overlay/src/Platform/Unix/File.cpp
 @@ -19,6 +19,10 @@
@@ -613,15 +613,16 @@ index 98108af..5a382bc 100644
  #ifdef TC_BSD
  #include <sys/disk.h>
  #endif
-@@ -44,6 +48,7 @@
+@@ -44,6 +48,8 @@
  
  #include "Platform/File.h"
  #include "Platform/TextReader.h"
++#include "vc_inplace.h"
 +#include "vc_otg_dev.h"
  
  namespace VeraCrypt
  {
-@@ -66,6 +71,12 @@ namespace VeraCrypt
+@@ -66,8 +72,16 @@ namespace VeraCrypt
  	{
  		if_debug (ValidateState());
  
@@ -633,8 +634,12 @@ index 98108af..5a382bc 100644
 +
  		if (!SharedHandle)
  		{
++			/* Before close: the number can be reused by another thread at once. */
++			vc_inplace_forget (FileHandle);
  			close (FileHandle);
-@@ -101,11 +112,28 @@ namespace VeraCrypt
+ 			FileIsOpen = false;
+ 
+@@ -101,11 +115,28 @@ namespace VeraCrypt
  	void File::Flush () const
  	{
  		if_debug (ValidateState());
@@ -663,7 +668,7 @@ index 98108af..5a382bc 100644
  		if (Path.IsDevice())
  		{
  #ifdef TC_LINUX
-@@ -113,7 +141,7 @@ namespace VeraCrypt
+@@ -113,7 +144,7 @@ namespace VeraCrypt
  			throw_sys_sub_if (ioctl (FileHandle, BLKSSZGET, &blockSize) == -1, wstring (Path));
  			return blockSize;
  
@@ -672,7 +677,7 @@ index 98108af..5a382bc 100644
  			uint32 blockSize;
  			throw_sys_sub_if (ioctl (FileHandle, DKIOCGETBLOCKSIZE, &blockSize) == -1, wstring (Path));
  			return blockSize;
-@@ -137,6 +165,9 @@ namespace VeraCrypt
+@@ -137,6 +168,9 @@ namespace VeraCrypt
  			throw_sys_sub_if (ioctl (FileHandle, DKIOCGMEDIAINFO, &mediaInfo) == -1, wstring (Path));
  			return mediaInfo.dki_lbsize;
  
@@ -682,7 +687,7 @@ index 98108af..5a382bc 100644
  #else
  #	error GetDeviceSectorSize()
  #endif
-@@ -156,7 +187,7 @@ namespace VeraCrypt
+@@ -156,7 +190,7 @@ namespace VeraCrypt
  		tr.ReadLine (line);
  		return StringConverter::ToUInt64 (line) * GetDeviceSectorSize();
  
@@ -691,7 +696,7 @@ index 98108af..5a382bc 100644
  
  #ifndef DKIOCGETBASE
  #	define DKIOCGETBASE _IOR('d', 73, uint64)
-@@ -205,11 +236,18 @@ namespace VeraCrypt
+@@ -205,11 +239,18 @@ namespace VeraCrypt
  	{
  		if_debug (ValidateState());
  
@@ -711,7 +716,7 @@ index 98108af..5a382bc 100644
  			uint32 blockSize;
  			uint64 blockCount;
  			throw_sys_sub_if (ioctl (FileHandle, DKIOCGETBLOCKSIZE, &blockSize) == -1, wstring (Path));
-@@ -270,6 +308,24 @@ namespace VeraCrypt
+@@ -270,6 +311,42 @@ namespace VeraCrypt
  
  	void File::Open (const FilePath &path, FileOpenMode mode, FileShareMode shareMode, FileOpenFlags flags)
  	{
@@ -733,10 +738,28 @@ index 98108af..5a382bc 100644
 +			return;
 +		}
 +
++		/* A picked container read where it is. Never writable, and its
++		 * timestamps are not ours to put back. */
++		if (vc_inplace_is_path (pathStr.c_str ()))
++		{
++			if (mode != OpenRead)
++			{
++				errno = EROFS;
++				throw SystemException (SRC_POS, wstring (path));
++			}
++			FileHandle = vc_inplace_open (pathStr.c_str ());
++			throw_sys_sub_if (FileHandle == -1, wstring (path));
++			Path = path;
++			mFileOpenFlags = FlagsNone;
++			SharedHandle = false;
++			FileIsOpen = true;
++			return;
++		}
++
  #ifdef TC_LINUX
  		int sysFlags = O_LARGEFILE;
  #else
-@@ -371,6 +427,15 @@ namespace VeraCrypt
+@@ -371,8 +448,18 @@ namespace VeraCrypt
  #ifdef TC_TRACE_FILE_OPERATIONS
  		TraceFileOperation (FileHandle, Path, false, buffer.Size());
  #endif
@@ -751,8 +774,11 @@ index 98108af..5a382bc 100644
 +		}
  		ssize_t bytesRead = read (FileHandle, buffer, buffer.Size());
  		throw_sys_sub_if (bytesRead == -1, wstring (Path));
++		throw_sys_sub_if (vc_inplace_check (FileHandle) != 0, wstring (Path));
  
-@@ -384,6 +449,12 @@ namespace VeraCrypt
+ 		return bytesRead;
+ 	}
+@@ -384,8 +471,15 @@ namespace VeraCrypt
  #ifdef TC_TRACE_FILE_OPERATIONS
  		TraceFileOperation (FileHandle, Path, false, buffer.Size(), position);
  #endif
@@ -764,8 +790,11 @@ index 98108af..5a382bc 100644
 +		}
  		ssize_t bytesRead = pread (FileHandle, buffer, buffer.Size(), position);
  		throw_sys_sub_if (bytesRead == -1, wstring (Path));
++		throw_sys_sub_if (vc_inplace_check (FileHandle) != 0, wstring (Path));
  
-@@ -393,6 +464,11 @@ namespace VeraCrypt
+ 		return bytesRead;
+ 	}
+@@ -393,6 +487,11 @@ namespace VeraCrypt
  	void File::SeekAt (uint64 position) const
  	{
  		if_debug (ValidateState());
@@ -777,7 +806,7 @@ index 98108af..5a382bc 100644
  		throw_sys_sub_if (lseek (FileHandle, position, SEEK_SET) == -1, wstring (Path));
  	}
  
-@@ -400,6 +476,17 @@ namespace VeraCrypt
+@@ -400,6 +499,17 @@ namespace VeraCrypt
  	{
  		if_debug (ValidateState());
  
@@ -795,7 +824,7 @@ index 98108af..5a382bc 100644
  		// BSD does not support seeking to the end of a device
  #ifdef TC_BSD
  		if (Path.IsBlockDevice() || Path.IsCharacterDevice())
-@@ -415,6 +502,8 @@ namespace VeraCrypt
+@@ -415,6 +525,8 @@ namespace VeraCrypt
  	void File::SetLength (uint64 length) const
  	{
  		if_debug (ValidateState());
@@ -804,7 +833,7 @@ index 98108af..5a382bc 100644
  		throw_sys_sub_if (ftruncate (FileHandle, length) == -1, wstring (Path));
  	}
  
-@@ -425,6 +514,15 @@ namespace VeraCrypt
+@@ -425,6 +537,15 @@ namespace VeraCrypt
  #ifdef TC_TRACE_FILE_OPERATIONS
  		TraceFileOperation (FileHandle, Path, true, buffer.Size());
  #endif
@@ -820,7 +849,7 @@ index 98108af..5a382bc 100644
  		throw_sys_sub_if (write (FileHandle, buffer, buffer.Size()) != (ssize_t) buffer.Size(), wstring (Path));
  	}
  
-@@ -435,6 +533,12 @@ namespace VeraCrypt
+@@ -435,6 +556,12 @@ namespace VeraCrypt
  #ifdef TC_TRACE_FILE_OPERATIONS
  		TraceFileOperation (FileHandle, Path, true, buffer.Size(), position);
  #endif

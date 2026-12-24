@@ -19,6 +19,7 @@
 #include <sys/prctl.h>
 #endif
 #include "jni_utf.h"
+#include "vc_inplace.h"
 #include "vc_mobile.h"
 #include "vc_otg_dev.h"
 
@@ -309,6 +310,39 @@ Java_dev_shivampingale_vcport_NativeBridge_openVolume(
 	if (!volume)
 		return (jlong) error;
 	return (jlong) volume;
+}
+
+/* A picked file read where it is (vc_inplace.h). Null when it cannot be. */
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_inPlaceAdd(JNIEnv *env, jobject, jint fd)
+{
+	char path[64];
+	if (vc_inplace_add((int) fd, path, sizeof(path)) != VC_OK)
+		return nullptr;
+	return jni_new_string(env, path);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_inPlaceReady(JNIEnv *env, jobject, jstring path)
+{
+	std::string cPath;
+	return jni_copy_utf(env, path, cPath) == VC_OK && vc_inplace_ready(cPath.c_str()) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_inPlaceRemove(JNIEnv *env, jobject, jstring path)
+{
+	std::string cPath;
+	if (jni_copy_utf(env, path, cPath) == VC_OK)
+		vc_inplace_remove(cPath.c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_inPlaceRevoke(JNIEnv *env, jobject, jstring path)
+{
+	std::string cPath;
+	if (jni_copy_utf(env, path, cPath) == VC_OK)
+		vc_inplace_revoke(cPath.c_str());
 }
 
 extern "C" JNIEXPORT void JNICALL

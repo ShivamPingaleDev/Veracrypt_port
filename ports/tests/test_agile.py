@@ -25,6 +25,11 @@ ROOT = Path(__file__).resolve().parents[2]
 # Android and iOS tests the walk already runs, plus UI-WALK.md.
 WALK_FEATURES = (
     (
+        "A container larger than the free space",
+        "does not fit in app storage",
+        "does not fit in app storage",
+    ),
+    (
         "Transfer queue finished the copy",
         "Transfer queue finished the copy",
         "Transfer queue finished the copy",

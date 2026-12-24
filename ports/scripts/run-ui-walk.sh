@@ -66,6 +66,13 @@ fi
 if [ -f "$PORTS/ios/VCPortTests/SpaceLineTests.swift" ]; then
 	ios_only="$ios_only -only-testing:VCPortTests/SpaceLineTests"
 fi
+if [ -f "$PORTS/ios/VCPortTests/InPlaceOpenTests.swift" ]; then
+	ios_only="$ios_only -only-testing:VCPortTests/InPlaceOpenTests"
+fi
+# test_report.py --only: just these tests.
+if [ -n "${VC_PORT_IOS_ONLY:-}" ]; then
+	ios_only="$VC_PORT_IOS_ONLY"
+fi
 
 pick_ios_udid() {
 	xcrun simctl list devices available 2>/dev/null | awk '

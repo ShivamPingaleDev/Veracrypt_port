@@ -17,6 +17,7 @@
 #include "vc_utf16.h"
 #include "vc_test_faults.h"
 #include "vc_dir_store.h"
+#include "vc_inplace.h"
 
 /* Before VeraCrypt headers: SharedPtr.h #defines shared_ptr. */
 #include <condition_variable>
@@ -447,6 +448,14 @@ VcVolume *vc_open (const VcOpenOptions *options, int *error)
 		*error = VC_OK;
 	if (!options || !options->path || !pim_ok (options->pim)
 		|| (options->protect_hidden && !pim_ok (options->hidden_pim)))
+	{
+		if (error)
+			*error = VC_ERR_ARGUMENT;
+		return nullptr;
+	}
+
+	/* The original file itself: nothing may be written to it. */
+	if (vc_inplace_is_path (options->path) && !options->read_only)
 	{
 		if (error)
 			*error = VC_ERR_ARGUMENT;
@@ -1541,6 +1550,8 @@ static int vc_export_file_unguarded (VcVolume *volume, const char *path, const c
 	rc = fat_copy_file (volume, &entry, nullptr, 0, nullptr, out);
 	if (fclose (out) != 0 && rc == VC_OK)
 		rc = VC_ERR_IO;
+	if (rc != VC_OK)
+		vc_discard_partial (dest_path);
 	return rc;
 }
 

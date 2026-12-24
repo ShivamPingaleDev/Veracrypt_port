@@ -1452,6 +1452,8 @@ int vc_exfat_export (VcVolume *volume, const char *path, const char *dest_path, 
 	rc = copy_file (volume, &g, &hit, nullptr, 0, nullptr, out);
 	if (fclose (out) != 0 && rc == VC_OK)
 		rc = VC_ERR_IO;
+	if (rc != VC_OK)
+		vc_discard_partial (dest_path);
 	return rc;
 }
 

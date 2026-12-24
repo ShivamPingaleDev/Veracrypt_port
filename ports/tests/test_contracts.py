@@ -561,7 +561,7 @@ class AndroidHighThreatTests(unittest.TestCase):
         bind = main.split("private fun bindContainer")[1].split("private fun openVolumeWithFactors")[0]
         self.assertIn("copyToCache(uri)", bind)
         self.assertNotIn("/proc/self/fd", bind)
-        self.assertIn("Selected: \\(url.lastPathComponent)", view)
+        self.assertIn("Selected: \\(containerName ?? url.lastPathComponent)", view)
         self.assertIn("ingestPickedContainer", view)
         self.assertIn("ensureContainerURL", view)
 

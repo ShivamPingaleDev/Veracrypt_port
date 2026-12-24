@@ -84,6 +84,7 @@ add_library(vc_mobile STATIC
 	vc_exfat.cpp
 	vc_wrap.cpp
 	vc_progress.cpp
+	vc_inplace.cpp
 	vc_memtag.cpp
 	${VC_CRYPTO}
 	${VC_VOLUME}
@@ -252,6 +253,9 @@ elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
 	# FAT/exFAT and header integrity regressions (issues #14 #57 #69 #72 #76)
 	add_executable(vc_fs_integrity_test test_fs_integrity_main.cpp)
 	target_link_libraries(vc_fs_integrity_test PRIVATE vc_mobile Threads::Threads)
+	# Containers read where they are, without a copy (vc_inplace.h).
+	add_executable(vc_inplace_test test_inplace_main.cpp)
+	target_link_libraries(vc_inplace_test PRIVATE vc_mobile Threads::Threads)
 	# Dumps decrypted FAT/exFAT images for the OS checkers (run_fs_fsck_check.sh)
 	add_executable(vc_fs_dump test_fs_dump_main.cpp)
 	target_link_libraries(vc_fs_dump PRIVATE vc_mobile Threads::Threads)

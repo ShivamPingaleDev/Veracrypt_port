@@ -137,3 +137,6 @@ src/Setup/PortableRelease
 
 src/SetupDLL/Debug
 src/SetupDLL/Release
+
+# Saved test results (ports/scripts/test_report.py)
+ports/test-results/

@@ -30,6 +30,12 @@ object NativeBridge {
      * next cluster and returns -11, then the volume is flushed and freed. A
      * second close, or any call with the old handle afterwards, is harmless.
      */
+    /** See [InPlace]. Copies [fd], so the caller closes its own. Null when the file cannot be read where it is. */
+    external fun inPlaceAdd(fd: Int): String?
+    external fun inPlaceReady(path: String): Boolean
+    external fun inPlaceRemove(path: String)
+    /** The drive is going: reads by a volume opened from [path] now fail. */
+    external fun inPlaceRevoke(path: String)
     external fun closeVolume(handle: Long)
     /** Panic: close every open volume at once. Returns how many were open. */
     external fun closeAllVolumes(): Int

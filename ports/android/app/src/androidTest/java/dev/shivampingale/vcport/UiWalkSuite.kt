@@ -23,6 +23,7 @@ import org.junit.runners.Suite
     WrongEntryTest::class,
     FsWriteOrderTest::class,
     PlaintextLeakTest::class,
+    InPlaceOpenTest::class,
     MemtagStatusTest::class,
 )
 class UiWalkSuite
