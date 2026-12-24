@@ -79,6 +79,7 @@ WALK_EXEMPT = frozenset(
         "CrossPhoneVolumeTests",
         "WholeUsbSimTest",
         "MainActivityUiTest",
+        "LargeReadTest",
     }
 )
 

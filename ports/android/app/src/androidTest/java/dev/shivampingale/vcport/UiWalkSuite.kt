@@ -24,6 +24,7 @@ import org.junit.runners.Suite
     FsWriteOrderTest::class,
     PlaintextLeakTest::class,
     InPlaceOpenTest::class,
+    RealFilesPickerTest::class,
     MemtagStatusTest::class,
 )
 class UiWalkSuite
