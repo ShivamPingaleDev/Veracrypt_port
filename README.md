@@ -67,12 +67,17 @@ These results are for the current source. **They do not cover the 0.3.17 downloa
 
 > **Warning: Apple memory tagging has not been tested on real hardware.** The developer has no iPhone or iPad with an A19 chip or later. If you have one, please report what you see.
 
-| Tested on 23 December 2026 | Result |
+| Tested on 23 and 24 December 2026 | Result |
 | --- | --- |
-| App screens on a Pixel 10a (Android 17, memory tagging on) | 38 of 38 tests passed |
+| App screens on a Pixel 10a (Android 17, memory tagging on) | 47 of 47 tests passed |
+| USB and large-container tests on the same phone, with simulated USB sticks | 49 of 49 tests passed |
+| 47,980 operations on simulated faulty USB sticks, on the same phone | No lost data reported as saved |
+| A container of about 210 GB, opened read-only without copying | Opens in about half a second |
 | Password, PIM, key derivation, keyfile and header restore changes, all 15 encryption choices | 297 checks passed on the same phone |
-| Shared encryption and volume code on a Mac, with memory-error checks | 10 of 10 tests passed |
-| iPhone app | Builds. Not run on a real iPhone |
+| Shared encryption and volume code on a Mac | 1,238 checks passed |
+| iPhone app | 67 of 67 simulator tests passed. Not run on a real iPhone |
+
+The 210 GB container is a sparse test file: its size is real, but most of it is empty. The phone tests ran on the test build. The release build was only checked to start and open every tab.
 
 **Memory tagging (MTE)** makes the phone catch many memory bugs as they happen.
 
@@ -84,7 +89,7 @@ These results are for the current source. **They do not cover the 0.3.17 downloa
 | Older iPhones | The setting is ignored |
 | iPhone app from the unsigned IPA | No Apple memory tagging on any iPhone |
 
-**Not tested yet:** real USB sticks, phones that use 16 KB memory pages, and this version on an Android phone without MTE.
+**Not tested yet:** real USB sticks, phones that use 16 KB memory pages, a real iPhone, and this version on an Android phone without MTE.
 
 **Good to know**
 

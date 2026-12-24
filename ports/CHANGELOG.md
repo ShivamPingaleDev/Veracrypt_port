@@ -4,7 +4,7 @@ Release notes by version. The git commit list from Veracrypt_port is in [HISTORY
 
 ## 0.3.18
 
-Alpha. Same `applicationId` as 0.3.17; this install replaces the old one when both are signed with the same key. Not 1.0, not a store build.
+Alpha. Same `applicationId` as 0.3.17, but each GitHub APK is signed with its own debug certificate, so it does not install over 0.3.17. Copy your containers out to Files first, then uninstall 0.3.17: uninstalling deletes what is kept inside the app. Not 1.0, not a store build.
 
 - A container too big to copy into app storage now opens, read-only, straight from its own file. Tick Read-only before choosing one to skip the copy for any size. Nothing is written to the file, and its size and modified date stay as they were. If the file changes, is cut short or its drive is ejected while open, reads stop with an error. Saving to such a container is not supported yet, and header tools still need a full copy.
 - Android closes such a container when its drive is ejected.
