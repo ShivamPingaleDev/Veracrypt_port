@@ -10,9 +10,9 @@ Whole-disk USB + in-app unlock + optional Files-app browse follows the **idea** 
 - **Author:** **moylali** (copyright line in their LICENSE: `Copyright (C) 2025 moylali`)
 - **Repo:** https://github.com/moylali/OTGMaster
 - **F-Droid:** https://f-droid.org/packages/app.fayaz.otgmaster/ (`app.fayaz.otgmaster`)
-- **License of OTG Master:** GPL-2.0-or-later (required there by vendored `libexfat`)
+- **License of OTG Master:** GPL-3.0-or-later since its relicensing (checked December 2026). Older copies say GPL-2.0-or-later, which vendored `libexfat` requires
 
-VC Port did **not** copy that tree. OTG Master is GPL-2.0-or-later; this port stays Apache-2.0 + TrueCrypt License 3.0. USB BOT/SCSI, MBR/GPT probe, overlay `File` callbacks, and `VolumeDocumentsProvider` are new VC Port code. Unlock still uses the pinned VeraCrypt core in `src/` plus `ports/shared` FAT/exFAT.
+VC Port did **not** copy that tree. OTG Master is GPL-3.0-or-later; this port stays Apache-2.0 + TrueCrypt License 3.0. USB BOT/SCSI, MBR/GPT probe, overlay `File` callbacks, and `VolumeDocumentsProvider` are new VC Port code. Unlock still uses the pinned VeraCrypt core in `src/` plus `ports/shared` FAT/exFAT.
 
 ## What this branch adds
 

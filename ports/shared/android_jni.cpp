@@ -16,6 +16,9 @@
 #include <string>
 #include <vector>
 #ifdef __linux__
+#include <errno.h>
+#include <linux/usbdevice_fs.h>
+#include <sys/ioctl.h>
 #include <sys/prctl.h>
 #endif
 #include "jni_utf.h"
@@ -864,6 +867,19 @@ Java_dev_shivampingale_vcport_NativeBridge_startRuntime(JNIEnv *, jobject)
 {
 	/* Feature probe only. vc_runtime_start runs on open, create, and tools. */
 	vc_runtime_prepare();
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_usbClearHalt(JNIEnv *, jobject, jint fd, jint endpoint)
+{
+#ifdef __linux__
+	unsigned int ep = (unsigned int) endpoint;
+	return ioctl(fd, USBDEVFS_CLEAR_HALT, &ep) == 0 ? 0 : -errno;
+#else
+	(void) fd;
+	(void) endpoint;
+	return -1;
+#endif
 }
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *)

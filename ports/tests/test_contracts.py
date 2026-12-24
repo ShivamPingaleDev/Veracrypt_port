@@ -864,6 +864,14 @@ class AndroidHighThreatTests(unittest.TestCase):
         self.assertIn("SA_READ_CAPACITY_16", msc)
         self.assertIn("OP_READ_16", msc)
         self.assertIn("OP_SYNCHRONIZE_CACHE_10", msc)
+        # A flush counts only when the drive says so; a changed card ends the
+        # drive; writes a reset may drop are kept and written again.
+        flush = msc.split("override fun flush()")[1].split("override fun close()")[0]
+        self.assertIn("e.unsupported", flush)
+        self.assertNotIn("CheckCondition", flush)
+        self.assertIn("ASC_MEDIUM_CHANGED", msc)
+        self.assertIn("replayUnflushed()", msc)
+        self.assertIn("USBDEVFS_CLEAR_HALT", read("ports/shared/android_jni.cpp"))
         self.assertIn("MAX_GPT_ENTRIES = 128", parts)
         self.assertIn("multiplyExact", parts)
         # Slots drain IO before close, and fail fast after unplug.

@@ -35,12 +35,95 @@ class FakeStick(
     var readGate: CountDownLatch? = null
     var readEntered: CountDownLatch? = null
 
+    /** Why the last command was refused: key, additional code, qualifier. Read by REQUEST SENSE, then cleared. */
+    var sense = Triple(0, 0, 0)
+    /** Refuse the next command with [sense], the way a drive reports a changed card. */
+    var refuseNext: Triple<Int, Int, Int>? = null
+    /** Refuse commands with a data stage by stalling the pipe first, as the specification allows. */
+    var stallOnRefuse = false
+    private var stalled = false
+    /** Refuse this many SYNCHRONIZE CACHE commands with [syncSense]. */
+    var syncFailures = 0
+    var syncSense = Triple(3, 0x0c, 0)
+    var writeProtected = false
+    /** READ sends this many bytes of padding at the end and says so in the residue. */
+    var paddedBytes = 0
+    /** Good data, nonsense residue. */
+    var bogusResidue = 0
+    var stallStatusOnce = false
+    /** Fail this many data-in transfers. */
+    var failDataIn = 0
+    /** Acknowledged writes stay here until a cache flush; a reset drops them. */
+    var volatileCache = false
+    private val cached = LinkedHashMap<Long, ByteArray>()
+    var writes = 0
+    var onReset: () -> Unit = {}
+
+    /** What READ CAPACITY(10) reports as the number of blocks. */
+    var reportedBlocks = blockCount
+    /** Acknowledge writes and throw them away. */
+    var dropWrites = false
+    /** Fail this many data-out transfers. */
+    var failDataOut = 0
+    /** Spoil the next status after the command ran. */
+    var statusFault = StatusFault.NONE
+    enum class StatusFault { NONE, PHASE_ERROR, WRONG_TAG, BAD_SIGNATURE, CUT_SHORT }
+    private var deferredSense = false
+
+    /** The stick lost power for a moment: its cache is empty and it says it was reset. */
+    fun powerBlip() {
+        cached.clear()
+        refuseNext = Triple(6, 0x29, 0)
+    }
+
+    /** The stick could not store writes it had acknowledged, and says so on the next command, once. */
+    fun lateWriteError() {
+        cached.clear()
+        refuseNext = Triple(3, 0x0c, 0)
+        deferredSense = true
+    }
+
+    /** Sticks also empty their cache when they feel like it. */
+    fun storeCache() = drain()
+
+    fun swapCard() {
+        pages.clear()
+        cached.clear()
+        refuseNext = Triple(6, 0x28, 0)
+    }
+
+    /** What is really stored, without the drive's cache. */
+    fun stored(pos: Long, len: Int): ByteArray {
+        val out = ByteArray(len)
+        var done = 0
+        while (done < len) {
+            val at = ((pos + done) % PAGE).toInt()
+            val n = minOf(len - done, PAGE.toInt() - at)
+            pages[(pos + done) / PAGE]?.copyInto(out, done, at, at + n)
+            done += n
+        }
+        return out
+    }
+
+    private fun drain() {
+        cached.forEach { (at, d) -> d.forEachIndexed { i, b -> put(at + i, b) } }
+        cached.clear()
+    }
+
     private var pending: Cmd? = null
     private var csw: ByteArray? = null
 
-    private class Cmd(val tag: Int, val cdb: ByteArray, val len: Int, var data: ByteArray? = null, var got: Int = 0)
+    private class Cmd(val tag: Int, val cdb: ByteArray, val len: Int, var data: ByteArray? = null, var got: Int = 0) {
+        var refused = false
+    }
 
-    private fun byte(pos: Long): Byte = pages[pos / PAGE]?.get((pos % PAGE).toInt()) ?: 0
+    private fun byte(pos: Long): Byte {
+        if (cached.isNotEmpty()) {
+            val at = pos - pos % blockSize
+            cached[at]?.let { return it[(pos - at).toInt()] }
+        }
+        return pages[pos / PAGE]?.get((pos % PAGE).toInt()) ?: 0
+    }
 
     private fun put(pos: Long, b: Byte) {
         pages.getOrPut(pos / PAGE) { ByteArray(PAGE) }[(pos % PAGE).toInt()] = b
@@ -52,6 +135,7 @@ class FakeStick(
     override fun bulkOut(buf: ByteArray, off: Int, len: Int, timeoutMs: Int): Int {
         if (unplugged) return -1
         val p = pending
+        if (stalled) return -1
         if (p == null) {
             if (len != 31) return -1
             val b = ByteBuffer.wrap(buf, off, 31).order(ByteOrder.LITTLE_ENDIAN)
@@ -65,6 +149,12 @@ class FakeStick(
             prepare(cmd)
             return 31
         }
+        if (p.refused) return len
+        if (failDataOut > 0) {
+            failDataOut--
+            pending = null
+            return -1
+        }
         val d = p.data ?: ByteArray(p.len).also { p.data = it }
         System.arraycopy(buf, off, d, p.got, len)
         p.got += len
@@ -73,17 +163,32 @@ class FakeStick(
     }
 
     override fun bulkIn(buf: ByteArray, off: Int, len: Int, timeoutMs: Int): Int {
-        if (unplugged) return -1
+        if (unplugged || stalled) return -1
         csw?.let {
             if (len != 13) return 0 // zero-length packet ends the data stage early
+            if (stallStatusOnce) {
+                stallStatusOnce = false
+                stalled = true
+                return -1
+            }
+            when (statusFault) {
+                StatusFault.PHASE_ERROR -> it[12] = 2
+                StatusFault.WRONG_TAG -> it[4] = (it[4] + 1).toByte()
+                StatusFault.BAD_SIGNATURE -> it[0] = 0
+                StatusFault.NONE, StatusFault.CUT_SHORT -> {}
+            }
+            val cut = statusFault == StatusFault.CUT_SHORT
+            statusFault = StatusFault.NONE
             System.arraycopy(it, 0, buf, off, 13)
             csw = null
             pending = null
-            return 13
+            return if (cut) 7 else 13
         }
         val p = pending ?: return -1
-        if (failNextDataIn) {
+        if (failNextDataIn || failDataIn > 0) {
             failNextDataIn = false
+            if (failDataIn > 0) failDataIn--
+            pending = null // the drive lost track: only a reset helps
             return -1
         }
         readEntered?.countDown()
@@ -93,14 +198,29 @@ class FakeStick(
         val n = minOf(len, d.size - p.got)
         System.arraycopy(d, p.got, buf, off, n)
         p.got += n
-        if (p.got >= d.size) csw = status(p.tag, 0, p.len - d.size)
+        if (p.got >= d.size) {
+            if (p.cdb[0].toInt() == 0x03) { // cleared once it is delivered
+                sense = Triple(0, 0, 0)
+                deferredSense = false
+            }
+            val isRead = p.cdb[0].toInt() and 0xff in listOf(0x28, 0x88)
+            csw = status(p.tag, 0, p.len - d.size + (if (isRead) paddedBytes else 0) + bogusResidue)
+        }
         return n
+    }
+
+    override fun clearHalt(input: Boolean): Boolean {
+        stalled = false
+        return !unplugged
     }
 
     override fun resetRecovery(): Boolean {
         resets++
+        cached.clear()
+        stalled = false
         pending = null
         csw = null
+        onReset()
         return !unplugged
     }
 
@@ -122,8 +242,21 @@ class FakeStick(
         return v
     }
 
+    private fun refuse(cmd: Cmd, why: Triple<Int, Int, Int>) {
+        sense = why
+        cmd.data = ByteArray(0)
+        cmd.refused = true
+        csw = status(cmd.tag, 1, cmd.len)
+        if (stallOnRefuse && cmd.len > 0) stalled = true
+    }
+
     private fun prepare(cmd: Cmd) {
         val c = cmd.cdb
+        val why = refuseNext
+        if (why != null && c[0].toInt() != 0x03) {
+            refuseNext = null
+            return refuse(cmd, why)
+        }
         when (c[0].toInt() and 0xff) {
             0x25 -> {
                 if (unitAttentionOnce) {
@@ -132,7 +265,7 @@ class FakeStick(
                     csw = status(cmd.tag, 1)
                     return
                 }
-                val last = blockCount - 1
+                val last = reportedBlocks - 1
                 val b = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN)
                 b.putInt(if (last > 0xffffffffL) -1 else last.toInt()).putInt(reportedBlockSize)
                 cmd.data = b.array()
@@ -142,7 +275,16 @@ class FakeStick(
                 b.putLong(blockCount - 1).putInt(reportedBlockSize)
                 cmd.data = b.array()
             }
-            0x03 -> cmd.data = ByteArray(18)
+            0x03 -> {
+                cmd.data = ByteArray(18).also {
+                    it[0] = if (deferredSense) 0x71 else 0x70
+                    it[2] = sense.first.toByte()
+                    it[7] = 10
+                    it[12] = sense.second.toByte()
+                    it[13] = sense.third.toByte()
+                }
+            }
+            0x00 -> csw = status(cmd.tag, 0)
             0x28, 0x88 -> {
                 val is16 = c[0] == 0x88.toByte()
                 val lba = if (is16) lba16(c) else lba10(c)
@@ -154,23 +296,49 @@ class FakeStick(
                 }
                 val start = lba * blockSize
                 cmd.data = ByteArray((blocks * blockSize).toInt()) { byte(start + it) }
+                cmd.data!!.fill(0, cmd.len - paddedBytes, cmd.len)
             }
             0x2a, 0x8a -> {
                 val is16 = c[0] == 0x8a.toByte()
                 lbas.add(if (is16) lba16(c) else lba10(c))
             }
-            0x35 -> csw = status(cmd.tag, if (syncCacheSupported) 0 else 1)
+            0x35 -> when {
+                !syncCacheSupported -> refuse(cmd, Triple(5, 0x20, 0))
+                syncFailures > 0 -> {
+                    syncFailures--
+                    cached.clear() // the data it could not store is gone
+                    refuse(cmd, syncSense)
+                }
+                else -> {
+                    drain()
+                    csw = status(cmd.tag, 0)
+                }
+            }
             else -> csw = status(cmd.tag, 1)
         }
     }
 
     private fun finishWrite(p: Cmd) {
         val c = p.cdb
+        if (writeProtected) {
+            sense = Triple(7, 0x27, 0)
+            csw = status(p.tag, 1, p.len)
+            return
+        }
+        writes++
+        if (dropWrites) {
+            csw = status(p.tag, 0)
+            return
+        }
         val is16 = c[0] == 0x8a.toByte()
         val lba = if (is16) lba16(c) else lba10(c)
         val start = lba * blockSize
-        p.data!!.forEachIndexed { i, b -> put(start + i, b) }
-        csw = status(p.tag, 0)
+        if (volatileCache) {
+            for (at in 0 until p.len step blockSize) cached[start + at] = p.data!!.copyOfRange(at, at + blockSize)
+        } else {
+            p.data!!.forEachIndexed { i, b -> put(start + i, b) }
+        }
+        csw = status(p.tag, 0, bogusResidue)
     }
 
     companion object {
@@ -278,17 +446,296 @@ class UsbMassStorageTest {
     }
 
     @Test
-    fun transportErrorRunsResetRecoveryAndNextCommandWorks() {
+    fun transportErrorRunsResetRecoveryAndIsRetried() {
         val stick = FakeStick()
         val dev = UsbMassStorage(stick, "r")
+        val data = Random(1).nextBytes(4096)
+        dev.write(0, data)
         stick.failNextDataIn = true
+        val back = ByteArray(4096)
+        dev.read(0, back)
+        assertArrayEquals(data, back)
+        assertEquals(1, stick.resets)
+    }
+
+    @Test
+    fun driveThatKeepsFailingIsReportedAfterAFewTries() {
+        val stick = FakeStick()
+        val dev = UsbMassStorage(stick, "dead")
+        stick.failDataIn = 100
         try {
             dev.read(0, ByteArray(512))
-            fail("expected IOException")
+            fail("read from a dead drive accepted")
         } catch (_: IOException) {
         }
+        assertTrue("resets=${stick.resets}", stick.resets in 1..5)
+    }
+
+    @Test
+    fun failedCacheFlushIsNotSuccess() {
+        val stick = FakeStick()
+        stick.volatileCache = true
+        val dev = UsbMassStorage(stick, "f")
+        val data = Random(2).nextBytes(4096)
+        dev.write(0, data)
+        stick.syncFailures = 100
+        assertFalse(dev.flush())
+        // The error clears. Success now must mean the data is really stored.
+        stick.syncFailures = 0
+        assertTrue(dev.flush())
+        assertArrayEquals(data, stick.stored(0, 4096))
+    }
+
+    @Test
+    fun flushErrorReportedOnceDoesNotHideLostWrites() {
+        val stick = FakeStick()
+        stick.volatileCache = true
+        val dev = UsbMassStorage(stick, "f1")
+        val data = Random(2).nextBytes(4096)
+        dev.write(0, data)
+        stick.syncFailures = 1
+        assertTrue(dev.flush())
+        assertArrayEquals(data, stick.stored(0, 4096))
+    }
+
+    @Test
+    fun lateWriteErrorAndPowerBlipWriteTheLostDataAgain() {
+        for (blip in listOf(false, true)) for (nextIsFlush in listOf(false, true)) {
+            val stick = FakeStick()
+            stick.volatileCache = true
+            val dev = UsbMassStorage(stick, "late")
+            val data = Random(3).nextBytes(8192)
+            dev.write(4096, data)
+            if (blip) stick.powerBlip() else stick.lateWriteError()
+            if (!nextIsFlush) dev.read(100_000, ByteArray(512))
+            assertTrue(dev.flush())
+            assertArrayEquals("blip=$blip flush=$nextIsFlush", data, stick.stored(4096, 8192))
+        }
+    }
+
+    @Test
+    fun abortedFlushIsNotRetriedWithoutTheData() {
+        for (key in listOf(0, 0xB, 6)) {
+            val stick = FakeStick()
+            stick.volatileCache = true
+            stick.syncSense = Triple(key, 0, 0)
+            val dev = UsbMassStorage(stick, "abort")
+            val data = Random(3).nextBytes(4096)
+            dev.write(0, data)
+            stick.syncFailures = 1
+            assertTrue(dev.flush())
+            assertArrayEquals("key=$key", data, stick.stored(0, 4096))
+        }
+    }
+
+    @Test
+    fun changedCardEndsTheDriveBeforeAnyOtherIo() {
+        for (stall in listOf(false, true)) {
+            val stick = FakeStick()
+            var told = 0
+            val dev = UsbMassStorage(stick, "card", onMediaLost = { told++ })
+            dev.write(0, ByteArray(512) { 7 })
+            stick.stallOnRefuse = stall
+            stick.swapCard()
+            val before = stick.writes
+            for (attempt in 0 until 2) {
+                try {
+                    if (attempt == 0) dev.read(0, ByteArray(512)) else dev.write(4096, ByteArray(512) { 9 })
+                    fail("IO on the new card accepted, stall=$stall")
+                } catch (_: UsbGoneException) {
+                }
+            }
+            assertEquals("nothing may reach the new card", before, stick.writes)
+            assertFalse(dev.flush())
+            assertEquals(1, told)
+            assertTrue(dev.gone)
+        }
+    }
+
+    @Test
+    fun cardChangeWhoseReasonIsLostStillEndsTheDrive() {
+        // The refusal arrives, but reading its reason fails once, or for good.
+        for (failures in listOf(1, 100)) {
+            val stick = FakeStick()
+            val dev = UsbMassStorage(stick, "lost", sleep = {})
+            dev.write(0, ByteArray(512) { 7 })
+            val before = stick.writes
+            stick.swapCard()
+            stick.failDataIn = failures
+            for (attempt in 0 until 3) {
+                try {
+                    dev.read(0, ByteArray(512))
+                    fail("IO on the new card accepted")
+                } catch (_: UsbGoneException) {
+                }
+            }
+            assertEquals(before, stick.writes)
+        }
+    }
+
+    @Test
+    fun cardChangeSeenAfterAResetStopsTheReplay() {
+        val stick = FakeStick()
+        val dev = UsbMassStorage(stick, "card2")
+        dev.write(0, ByteArray(512) { 7 })
+        val before = stick.writes
+        stick.failNextDataIn = true
+        stick.onReset = { stick.swapCard() }
+        try {
+            dev.read(0, ByteArray(512))
+            fail("read from the new card accepted")
+        } catch (_: UsbGoneException) {
+        }
+        assertEquals(before, stick.writes)
+    }
+
+    @Test
+    fun writesLostInAResetAreWrittenAgain() {
+        val stick = FakeStick()
+        stick.volatileCache = true
+        val dev = UsbMassStorage(stick, "cache")
+        val first = Random(4).nextBytes(8192)
+        val second = Random(5).nextBytes(1000)
+        dev.write(0, first)
+        dev.write(300, second) // overlaps the first
+        stick.failNextDataIn = true
+        dev.read(1_000_000, ByteArray(512))
         assertEquals(1, stick.resets)
+        val want = first.copyOf().also { System.arraycopy(second, 0, it, 300, 1000) }
+        val back = ByteArray(8192)
+        dev.read(0, back)
+        assertArrayEquals(want, back)
+        assertTrue(dev.flush())
+        assertArrayEquals(want, stick.stored(0, 8192))
+    }
+
+    @Test
+    fun longWritesFlushSoNothingUnkeptIsAtRisk() {
+        val stick = FakeStick(blockCount = 40_000)
+        stick.volatileCache = true
+        val dev = UsbMassStorage(stick, "long")
+        val data = Random(6).nextBytes(3 * UsbMassStorage.MAX_UNFLUSHED + 512)
+        dev.write(0, data)
+        assertTrue(stick.opcodes.count { it == 0x35 } >= 3)
+        stick.failNextDataIn = true
         dev.read(0, ByteArray(512))
+        assertTrue(dev.flush())
+        assertArrayEquals(data, stick.stored(0, data.size))
+    }
+
+    @Test
+    fun otherSizeAfterAResetMeansAnotherCard() {
+        // This reader never reports the change. Only the size gives it away.
+        val stick = FakeStick()
+        val dev = UsbMassStorage(stick, "size", sleep = {})
+        dev.write(0, ByteArray(512) { 7 })
+        val before = stick.writes
+        stick.failNextDataIn = true
+        stick.onReset = { stick.reportedBlocks = 4096 }
+        try {
+            dev.read(0, ByteArray(512))
+            fail("another card accepted")
+        } catch (_: UsbGoneException) {
+        }
+        assertEquals(before, stick.writes)
+    }
+
+    @Test
+    fun replayThatDoesNotStickIsAnError() {
+        val stick = FakeStick()
+        stick.volatileCache = true
+        val dev = UsbMassStorage(stick, "norep", sleep = {})
+        val data = ByteArray(512) { 7 }
+        dev.write(0, data)
+        stick.dropWrites = true
+        stick.failNextDataIn = true
+        try {
+            dev.read(4096, ByteArray(512))
+            fail("lost writes not noticed")
+        } catch (_: IOException) {
+        }
+        assertFalse(dev.flush())
+        stick.dropWrites = false
+        assertTrue(dev.flush())
+        assertArrayEquals(data, stick.stored(0, 512))
+    }
+
+    @Test
+    fun reasonThatFailsToArriveIsAskedForAgain() {
+        val stick = FakeStick()
+        stick.volatileCache = true
+        val dev = UsbMassStorage(stick, "again", sleep = {})
+        val data = ByteArray(512) { 7 }
+        dev.write(0, data)
+        stick.powerBlip()
+        stick.failDataIn = 1
+        dev.read(4096, ByteArray(512))
+        assertFalse("a power blip is not a card change", dev.gone)
+        assertTrue(dev.flush())
+        assertArrayEquals(data, stick.stored(0, 512))
+    }
+
+    @Test
+    fun statusOfAnotherCommandIsNotAccepted() {
+        for (fault in FakeStick.StatusFault.entries - FakeStick.StatusFault.NONE) {
+            val stick = FakeStick()
+            val dev = UsbMassStorage(stick, "csw", sleep = {})
+            stick.statusFault = fault
+            dev.read(0, ByteArray(512))
+            assertEquals("$fault", 1, stick.resets)
+        }
+    }
+
+    @Test
+    fun paddingIsNotAcceptedAsData() {
+        val stick = FakeStick()
+        val dev = UsbMassStorage(stick, "pad")
+        dev.write(0, ByteArray(4096) { 3 })
+        stick.paddedBytes = 2048
+        try {
+            dev.read(0, ByteArray(4096))
+            fail("padding returned as data")
+        } catch (_: IOException) {
+        }
+        assertEquals("a complete exchange needs no reset", 0, stick.resets)
+    }
+
+    @Test
+    fun goodStickWithNonsenseResidueStillWorks() {
+        val stick = FakeStick()
+        stick.bogusResidue = 8
+        val dev = UsbMassStorage(stick, "odd")
+        val data = Random(8).nextBytes(4096)
+        dev.write(0, data)
+        val back = ByteArray(4096)
+        dev.read(0, back)
+        assertArrayEquals(data, back)
+    }
+
+    @Test
+    fun stalledStatusIsReadAgainWithoutAReset() {
+        val stick = FakeStick()
+        val dev = UsbMassStorage(stick, "st")
+        stick.stallStatusOnce = true
+        dev.read(0, ByteArray(512))
+        assertEquals(0, stick.resets)
+    }
+
+    @Test
+    fun writeProtectedDriveSaysSoAtOnce() {
+        val stick = FakeStick()
+        val dev = UsbMassStorage(stick, "wp")
+        stick.writeProtected = true
+        stick.opcodes.clear()
+        try {
+            dev.write(0, ByteArray(512) { 1 })
+            fail("write to a protected drive accepted")
+        } catch (e: UsbRefusedException) {
+            assertTrue(e.writeProtected)
+            assertTrue(e.message!!.contains("write-protected"))
+        }
+        assertEquals(1, stick.opcodes.count { it == 0x2a })
+        assertEquals(0, stick.resets)
     }
 
     @Test

@@ -20,6 +20,7 @@ final class ContainerSyncTests: XCTestCase {
 
     override func tearDown() {
         ContainerSync.atomicLimit = savedLimit
+        ContainerSync.deviceFlush = ContainerSync.flushDescriptor
         try? FileManager.default.removeItem(at: drive)
         super.tearDown()
     }
@@ -84,6 +85,78 @@ final class ContainerSyncTests: XCTestCase {
         XCTAssertEqual(ContainerSync.save(cache: cache, to: picked), .patched(2))
         XCTAssertEqual(try Data(contentsOf: source), try Data(contentsOf: cache))
         XCTAssertEqual(ContainerSync.save(cache: cache, to: picked), .unchanged)
+    }
+
+    /// A flush the drive refuses must never end in "saved".
+    func testFailedFlushOfTheNewCopyLeavesTheOriginal() throws {
+        let source = drive.appendingPathComponent("noflush.hc")
+        let original = pattern(2 * ContainerSync.chunkSize, seed: 8)
+        try original.write(to: source)
+        let picked = PickedContainer(source: source)
+        let cache = cacheURL()
+        defer { try? FileManager.default.removeItem(at: cache); picked.forget() }
+        _ = try ContainerSync.copyIn(picked, to: cache).get()
+
+        try overwrite(cache, at: 300_000, with: Data(repeating: 0xCD, count: 4096))
+        ContainerSync.deviceFlush = { _ in false }
+        XCTAssertEqual(ContainerSync.save(cache: cache, to: picked), .failed)
+        XCTAssertEqual(try Data(contentsOf: source), original)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path + ".vcport-new"))
+
+        ContainerSync.deviceFlush = ContainerSync.flushDescriptor
+        XCTAssertEqual(ContainerSync.save(cache: cache, to: picked), .replaced)
+        XCTAssertEqual(try Data(contentsOf: source), try Data(contentsOf: cache))
+    }
+
+    /// In place there are three flushes: before any write, between data and
+    /// headers, and at the end. Each may be the one that fails.
+    func testFailedFlushInPlaceIsReportedAndSaveAgainRepairs() throws {
+        ContainerSync.atomicLimit = 0
+        let expected: [ContainerSync.Outcome] = [.failed, .partlyWritten, .verifyFailed]
+        for (failing, outcome) in expected.enumerated() {
+            let source = drive.appendingPathComponent("inplace\(failing).hc")
+            let original = pattern(4 * ContainerSync.chunkSize, seed: UInt8(20 + failing))
+            try original.write(to: source)
+            let picked = PickedContainer(source: source)
+            let cache = cacheURL()
+            defer { try? FileManager.default.removeItem(at: cache); picked.forget() }
+            _ = try ContainerSync.copyIn(picked, to: cache).get()
+            try overwrite(cache, at: UInt64(2 * ContainerSync.chunkSize), with: Data(repeating: 0x77, count: 64))
+            try overwrite(cache, at: 100, with: Data(repeating: 0x78, count: 64))
+
+            var flushes = 0
+            ContainerSync.deviceFlush = { fd in
+                defer { flushes += 1 }
+                return flushes == failing ? false : ContainerSync.flushDescriptor(fd)
+            }
+            XCTAssertEqual(ContainerSync.save(cache: cache, to: picked), outcome)
+            let onDrive = try Data(contentsOf: source)
+            if failing == 0 { XCTAssertEqual(onDrive, original) }
+            if failing == 1 {
+                XCTAssertEqual(onDrive.prefix(ContainerSync.chunkSize), original.prefix(ContainerSync.chunkSize), "headers stay old")
+            }
+
+            ContainerSync.deviceFlush = ContainerSync.flushDescriptor
+            XCTAssertTrue(ContainerSync.save(cache: cache, to: picked).saved)
+            XCTAssertEqual(try Data(contentsOf: source), try Data(contentsOf: cache))
+        }
+    }
+
+    func testCopyInFailsWhenTheAppCopyCannotBeFlushed() throws {
+        let source = drive.appendingPathComponent("copyin.hc")
+        try pattern(ContainerSync.chunkSize, seed: 12).write(to: source)
+        let picked = PickedContainer(source: source)
+        let cache = cacheURL()
+        defer { picked.forget() }
+        ContainerSync.deviceFlush = { _ in false }
+        guard case .failure(.readFailed) = ContainerSync.copyIn(picked, to: cache) else {
+            return XCTFail("copy accepted without a flush")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.path))
+    }
+
+    func testFlushOfABadDescriptorFails() {
+        XCTAssertFalse(ContainerSync.flushDescriptor(-1))
     }
 
     func testHeaderChunksAreWrittenLast() {

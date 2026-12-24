@@ -24,9 +24,20 @@ private class AndroidBulkPipe(
     /** USB MSC Bulk-Only reset recovery: class reset, then clear HALT on both bulk endpoints. */
     override fun resetRecovery(): Boolean {
         val reset = connection.controlTransfer(0x21, 0xFF, 0, iface.id, null, 0, 2000)
-        val a = connection.controlTransfer(0x02, 0x01, 0, bulkIn.address, null, 0, 2000)
-        val b = connection.controlTransfer(0x02, 0x01, 0, bulkOut.address, null, 0, 2000)
-        return reset >= 0 && a >= 0 && b >= 0
+        val a = clearHalt(input = true)
+        val b = clearHalt(input = false)
+        return reset >= 0 && a && b
+    }
+
+    /**
+     * Through the kernel, not a plain CLEAR_FEATURE control transfer: that one
+     * resets the packet toggle in the drive only, and the phone could then
+     * drop the next packet as a repeat.
+     */
+    override fun clearHalt(input: Boolean): Boolean {
+        val fd = connection.fileDescriptor
+        if (fd < 0) return false
+        return NativeBridge.usbClearHalt(fd, (if (input) bulkIn else bulkOut).address) == 0
     }
 
     override fun close() {
@@ -48,7 +59,7 @@ private class AndroidBulkPipe(
  * device in unit tests.
  */
 object OtgScsi {
-    fun open(manager: UsbManager, device: UsbDevice): UsbMassStorage {
+    fun open(manager: UsbManager, device: UsbDevice, onMediaLost: () -> Unit = {}): UsbMassStorage {
         val iface = massStorageInterface(device)
             ?: throw IOException("Not a USB mass-storage device")
         if (!manager.hasPermission(device)) throw IOException("USB permission not granted")
@@ -73,7 +84,7 @@ object OtgScsi {
         }
         val pipe = AndroidBulkPipe(connection, iface, bulkIn, bulkOut)
         return try {
-            UsbMassStorage(pipe, device.deviceName)
+            UsbMassStorage(pipe, device.deviceName, onMediaLost = onMediaLost)
         } catch (e: Exception) {
             pipe.close()
             throw e
