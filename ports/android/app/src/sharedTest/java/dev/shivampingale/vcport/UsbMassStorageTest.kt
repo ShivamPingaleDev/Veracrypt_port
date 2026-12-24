@@ -83,6 +83,9 @@ class FakeStick(
         deferredSense = true
     }
 
+    /** Put bytes straight into storage, as if written on another computer. */
+    fun preload(pos: Long, data: ByteArray) = data.forEachIndexed { i, b -> put(pos + i, b) }
+
     /** Sticks also empty their cache when they feel like it. */
     fun storeCache() = drain()
 
@@ -209,7 +212,11 @@ class FakeStick(
         return n
     }
 
+    /** The phone refuses to clear a stall. Only a reset helps then. */
+    var clearHaltRefused = false
+
     override fun clearHalt(input: Boolean): Boolean {
+        if (clearHaltRefused) return false
         stalled = false
         return !unplugged
     }
@@ -624,6 +631,35 @@ class UsbMassStorageTest {
     }
 
     @Test
+    fun cardChangeReportLostInAGlitchIsSeenFromTheContents() {
+        // The one refusal that names the new card never arrives. Same size, too.
+        for (fault in listOf(FakeStick.StatusFault.CUT_SHORT, FakeStick.StatusFault.WRONG_TAG)) {
+            for (written in listOf(false, true)) {
+                val stick = FakeStick()
+                stick.preload(0, Random(1).nextBytes(8192))
+                val dev = UsbMassStorage(stick, "silent", sleep = {})
+                if (written) {
+                    dev.write(0, Random(2).nextBytes(8192))
+                    assertTrue(dev.flush())
+                } else {
+                    dev.read(0, ByteArray(512))
+                }
+                dev.write(65_536, ByteArray(512) { 7 })
+                val before = stick.writes
+                stick.swapCard()
+                stick.preload(0, Random(3).nextBytes(8192))
+                stick.statusFault = fault
+                try {
+                    dev.read(0, ByteArray(512))
+                    fail("the new card was accepted")
+                } catch (_: UsbGoneException) {
+                }
+                assertEquals("$fault written=$written", before, stick.writes)
+            }
+        }
+    }
+
+    @Test
     fun otherSizeAfterAResetMeansAnotherCard() {
         // This reader never reports the change. Only the size gives it away.
         val stick = FakeStick()
@@ -719,6 +755,23 @@ class UsbMassStorageTest {
         stick.stallStatusOnce = true
         dev.read(0, ByteArray(512))
         assertEquals(0, stick.resets)
+    }
+
+    @Test
+    fun stallThatCannotBeClearedFallsBackToAReset() {
+        val stick = FakeStick()
+        stick.volatileCache = true
+        stick.clearHaltRefused = true
+        val dev = UsbMassStorage(stick, "noclear", sleep = {})
+        val data = Random(9).nextBytes(4096)
+        dev.write(0, data)
+        stick.stallStatusOnce = true
+        val back = ByteArray(4096)
+        dev.read(0, back)
+        assertArrayEquals(data, back)
+        assertEquals(1, stick.resets)
+        assertTrue(dev.flush())
+        assertArrayEquals(data, stick.stored(0, 4096))
     }
 
     @Test

@@ -76,9 +76,14 @@ class UsbFaultSoakTest {
         stick.volatileCache = hasSync
         stick.stallOnRefuse = seed % 3 == 0
         if (seed % 7 == 0) stick.bogusResidue = 13
-        val run = Run(seed, "block=$bs flush=$hasSync stall=${stick.stallOnRefuse} badResidue=${stick.bogusResidue != 0}")
+        stick.clearHaltRefused = seed % 6 == 0
+        val run = Run(seed, "block=$bs flush=$hasSync stall=${stick.stallOnRefuse} badResidue=${stick.bogusResidue != 0} " +
+            "clearRefused=${stick.clearHaltRefused}")
         val dev = UsbMassStorage(stick, "soak$seed", sleep = {})
-        val disk = ByteArray(bs * blocks)
+        val disk = r.nextBytes(bs * blocks)
+        stick.preload(0, disk)
+        // The app reads the partition table and volume header before it writes.
+        dev.read(0, ByteArray(bs))
         // Blocks a failed write touched may hold old or new bytes until written again.
         val unsure = BooleanArray(blocks)
 
@@ -136,8 +141,12 @@ class UsbFaultSoakTest {
             stick.failDataOut = 0
             stick.statusFault = FakeStick.StatusFault.NONE
             stick.swapCard()
-            // The card change can also be hidden behind a reset.
-            if (seed % 4 == 0) stick.failDataIn = 1
+            stick.preload(0, r.nextBytes(disk.size))
+            // The report of the change can also be lost in a glitch.
+            when (seed % 8) {
+                0 -> stick.failDataIn = 1
+                4 -> stick.statusFault = FakeStick.StatusFault.CUT_SHORT
+            }
             val before = stick.writes
             var accepted = 0
             for (i in 0 until 10) {
@@ -156,8 +165,8 @@ class UsbFaultSoakTest {
         return run
     }
 
-    private fun report(runs: List<Run>) {
-        val dir = File(System.getenv("VCPORT_RESULTS") ?: "build/test-results").apply { mkdirs() }
+    private fun report(runs: List<Run>, dir: File, measured: (String, Long) -> Unit) {
+        dir.mkdirs()
         val faults = TreeMap<String, Int>()
         runs.forEach { run -> run.faults.forEach { (k, n) -> faults.merge(k, n, Int::plus) } }
         val bad = runs.filter { it.problem != null }
@@ -172,6 +181,7 @@ class UsbFaultSoakTest {
             "card_swaps" to runs.count { it.swapped }.toLong(),
             "bytes_moved" to runs.sumOf { it.bytes }
         )
+        totals.forEach { (k, n) -> measured(k, n) }
         fun obj(m: Map<String, Number>) = m.entries.joinToString(", ", "{", "}") { "\"${it.key}\": ${it.value}" }
         val rows = runs.joinToString(",\n") {
             "    {\"seed\": ${it.seed}, \"setup\": \"${it.setup}\", \"ops\": ${it.ops}, \"failed_ops\": ${it.failedOps}, " +
@@ -195,8 +205,13 @@ class UsbFaultSoakTest {
 
     @Test
     fun aFaultyStickMayFailButNeverLies() {
+        check(File(System.getenv("VCPORT_RESULTS") ?: "build/test-results")) { _, _ -> }
+    }
+
+    /** Also called on a phone, by UsbFaultSoakPhoneTest. */
+    fun check(resultsDir: File, measured: (String, Long) -> Unit) {
         val runs = (1..SEEDS).map { soak(it) }
-        report(runs)
+        report(runs, resultsDir, measured)
         val bad = runs.filter { it.problem != null }
         assertTrue(bad.take(5).joinToString("\n") { "seed ${it.seed} (${it.setup}): ${it.problem}" }, bad.isEmpty())
     }

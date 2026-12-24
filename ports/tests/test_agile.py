@@ -143,8 +143,12 @@ def _walk_android_text() -> str:
     ]
     parts = [suite, read("ports/scripts/run-ui-walk.sh")]
     base = ROOT / "ports/android/app/src/androidTest/java/dev/shivampingale/vcport"
+    shared = ROOT / "ports/android/app/src/sharedTest/java/dev/shivampingale/vcport"
     for name in names:
-        parts.append((base / f"{name}.kt").read_text(encoding="utf-8"))
+        path = base / f"{name}.kt"
+        if not path.is_file():  # shared with the tests on the build machine
+            path = shared / f"{name}.kt"
+        parts.append(path.read_text(encoding="utf-8"))
     return "\n".join(parts)
 
 

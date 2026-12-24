@@ -28,5 +28,7 @@ import org.junit.runners.Suite
     RealFilesPickerTest::class,
     MemtagStatusTest::class,
     UsbClearHaltTest::class,
+    UsbMassStorageTest::class,
+    UsbFaultSoakPhoneTest::class,
 )
 class UiWalkSuite

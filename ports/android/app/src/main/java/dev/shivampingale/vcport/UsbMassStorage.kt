@@ -134,6 +134,13 @@ class UsbMassStorage(
     private var replayNeeded = false
     private var syncSupported = true
 
+    /**
+     * One block known to be stored, to recognise this medium after a reset. A
+     * drive reports a card change once; if a glitch swallows that report, only
+     * the contents can tell. Volume data is ciphertext, so no two cards share it.
+     */
+    private var landmark: Pair<Long, ByteArray>? = null
+
     /** The drive puts nonsense in the CSW residue, seen on READ CAPACITY(10), whose length is fixed. */
     private var ignoreResidue = false
     private val capacity10: ByteArray
@@ -246,6 +253,7 @@ class UsbMassStorage(
         for (attempt in 0 until 2) {
             try {
                 command(cdb10(OP_SYNCHRONIZE_CACHE_10, 0L, 0), 0, null)
+                unflushed.lastOrNull()?.let { remember(it.lba + it.blocks - 1, it.data, it.data.size - blockSize) }
                 unflushed.clear()
                 unflushedBytes = 0
                 return
@@ -296,7 +304,16 @@ class UsbMassStorage(
     private fun readBlocks(lba: Long, blocks: Int, dst: ByteArray, dstOff: Int) {
         val n = blocks * blockSize
         val data = command(rwCdb(read = true, lba = lba, blocks = blocks), n, null)
+        if (landmark == null && unflushed.none { lba < it.lba + it.blocks && it.lba < lba + blocks }) {
+            for (i in 0 until blocks) if (landmark == null) remember(lba + i, data, i * blockSize)
+        }
         System.arraycopy(data, 0, dst, dstOff, n)
+    }
+
+    /** Blocks of one repeated byte are skipped: blank areas look the same on every card. */
+    private fun remember(lba: Long, data: ByteArray, off: Int) {
+        val block = data.copyOfRange(off, off + blockSize)
+        if (block.any { it != block[0] }) landmark = lba to block
     }
 
     private fun writeBlocks(lba: Long, blocks: Int, src: ByteArray, srcOff: Int) {
@@ -307,6 +324,7 @@ class UsbMassStorage(
             while (unflushedBytes + n > MAX_UNFLUSHED) unflushedBytes -= unflushed.removeFirst().data.size
         }
         val data = src.copyOfRange(srcOff, srcOff + n)
+        landmark?.let { if (it.first in lba until lba + blocks) landmark = null }
         command(rwCdb(read = false, lba = lba, blocks = blocks), 0, data)
         // Kept before the read-back: that read can itself need a reset.
         unflushed.addLast(Written(lba, blocks, data))
@@ -498,6 +516,9 @@ class UsbMassStorage(
             }
         }
         if (!exchange(cdb10(OP_READ_CAPACITY_10, 0L, 0), 8, null).contentEquals(capacity10)) mediaLost()
+        landmark?.let { (lba, want) ->
+            if (!exchange(rwCdb(read = true, lba = lba, blocks = 1), blockSize, null).contentEquals(want)) mediaLost()
+        }
         for (w in unflushed) {
             exchange(rwCdb(read = false, lba = w.lba, blocks = w.blocks), 0, w.data)
         }
