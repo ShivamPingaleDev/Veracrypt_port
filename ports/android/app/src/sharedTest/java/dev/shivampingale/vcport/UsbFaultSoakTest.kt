@@ -165,8 +165,8 @@ class UsbFaultSoakTest {
         return run
     }
 
-    private fun report(runs: List<Run>) {
-        val dir = File(System.getenv("VCPORT_RESULTS") ?: "build/test-results").apply { mkdirs() }
+    private fun report(runs: List<Run>, dir: File, measured: (String, Long) -> Unit) {
+        dir.mkdirs()
         val faults = TreeMap<String, Int>()
         runs.forEach { run -> run.faults.forEach { (k, n) -> faults.merge(k, n, Int::plus) } }
         val bad = runs.filter { it.problem != null }
@@ -181,6 +181,7 @@ class UsbFaultSoakTest {
             "card_swaps" to runs.count { it.swapped }.toLong(),
             "bytes_moved" to runs.sumOf { it.bytes }
         )
+        totals.forEach { (k, n) -> measured(k, n) }
         fun obj(m: Map<String, Number>) = m.entries.joinToString(", ", "{", "}") { "\"${it.key}\": ${it.value}" }
         val rows = runs.joinToString(",\n") {
             "    {\"seed\": ${it.seed}, \"setup\": \"${it.setup}\", \"ops\": ${it.ops}, \"failed_ops\": ${it.failedOps}, " +
@@ -204,8 +205,13 @@ class UsbFaultSoakTest {
 
     @Test
     fun aFaultyStickMayFailButNeverLies() {
+        check(File(System.getenv("VCPORT_RESULTS") ?: "build/test-results")) { _, _ -> }
+    }
+
+    /** Also called on a phone, by UsbFaultSoakPhoneTest. */
+    fun check(resultsDir: File, measured: (String, Long) -> Unit) {
         val runs = (1..SEEDS).map { soak(it) }
-        report(runs)
+        report(runs, resultsDir, measured)
         val bad = runs.filter { it.problem != null }
         assertTrue(bad.take(5).joinToString("\n") { "seed ${it.seed} (${it.setup}): ${it.problem}" }, bad.isEmpty())
     }

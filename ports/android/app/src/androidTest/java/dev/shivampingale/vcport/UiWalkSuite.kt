@@ -26,5 +26,7 @@ import org.junit.runners.Suite
     PlaintextLeakTest::class,
     MemtagStatusTest::class,
     UsbClearHaltTest::class,
+    UsbMassStorageTest::class,
+    UsbFaultSoakPhoneTest::class,
 )
 class UiWalkSuite

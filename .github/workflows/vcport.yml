@@ -118,11 +118,11 @@ jobs:
           cd ports/tests
           python3 run_verbose.py test_phases.Phase8CiTests test_quality.PimAndSessionContractTests -v
       # Includes the simulated faulty USB sticks. Their results are uploaded.
-      - name: Android unit tests
+      - name: Android unit tests, and build the phone tests
         working-directory: ports/android
         env:
           VCPORT_RESULTS: ${{ runner.temp }}/unit-results
-        run: ./gradlew :app:testFossDebugUnitTest --no-daemon
+        run: ./gradlew :app:testFossDebugUnitTest :app:assembleFossDebugAndroidTest --no-daemon
       - uses: actions/upload-artifact@v4
         if: always()
         with:
