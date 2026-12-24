@@ -340,7 +340,7 @@ def unit(run: Runner, args: argparse.Namespace) -> list[Suite]:
     """Kotlin unit tests. They run on this computer, without a phone."""
     began = time.time()
     code, _, took = run.run(
-        "android-unit", ["sh", "-ec", GRADLE, "sh", str(PORTS), ":app:testFossDebugUnitTest", "--rerun-tasks"], PORTS, 1800)
+        "android-unit", ["sh", "-ec", GRADLE, "sh", str(PORTS), ":app:cleanTestFossDebugUnitTest", ":app:testFossDebugUnitTest"], PORTS, 1800)
     suite = Suite("android unit tests", seconds=took)
     suite.checks = fresh_junit(PORTS / "android/app/build/test-results/testFossDebugUnitTest", began)
     return [judge(suite, code)]
