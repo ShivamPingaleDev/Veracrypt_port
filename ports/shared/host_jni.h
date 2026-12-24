@@ -53,6 +53,7 @@ typedef MockJniRef *jclass;
 typedef MockJniRef *jobjectArray;
 typedef MockJniRef *jbyteArray;
 typedef MockJniRef *jintArray;
+typedef MockJniRef *jlongArray;
 typedef MockJniRef *jarray;
 typedef struct _jmethodID *jmethodID;
 
@@ -186,6 +187,8 @@ struct JNIEnv
 		return a;
 	}
 
+	jlongArray NewLongArray(jsize) { return new MockJniRef(); }
+	void SetLongArrayRegion(jlongArray, jsize, jsize, const jlong *) {}
 	void SetIntArrayRegion(jintArray arr, jsize start, jsize len, const jint *buf)
 	{
 		if (!arr || start < 0 || len < 0 || (size_t) start + (size_t) len > arr->ints.size())

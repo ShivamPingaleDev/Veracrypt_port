@@ -420,6 +420,15 @@ fun MainActivity.testingSelectContainerCopy(file: File): Boolean {
     return done.await(5, TimeUnit.SECONDS)
 }
 
+/** Pick [uri] exactly as the Choose container button does after Files returns. */
+fun MainActivity.testingPick(uri: Uri, readOnly: Boolean) {
+    runOnUiThread {
+        statusState.value = ""
+        readOnlyOpenState.value = readOnly
+        onContainerPicked(uri)
+    }
+}
+
 /** #64: a file arrives (share / Open with) while a volume may be mounted. */
 fun MainActivity.testingReceiveFile(file: File) {
     val done = CountDownLatch(1)

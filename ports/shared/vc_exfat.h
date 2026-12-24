@@ -32,6 +32,7 @@ int vc_exfat_mkdir (VcVolume *volume, const char *parent_dir, const char *name);
 int vc_exfat_rmdir (VcVolume *volume, const char *path);
 int vc_exfat_rename (VcVolume *volume, const char *path, const char *new_name);
 int vc_exfat_wipe_free (VcVolume *volume);
+int vc_exfat_space (VcVolume *volume, uint64_t *total_bytes, uint64_t *free_bytes);
 
 #ifdef __cplusplus
 }

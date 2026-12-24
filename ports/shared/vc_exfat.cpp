@@ -1452,6 +1452,8 @@ int vc_exfat_export (VcVolume *volume, const char *path, const char *dest_path, 
 	rc = copy_file (volume, &g, &hit, nullptr, 0, nullptr, out);
 	if (fclose (out) != 0 && rc == VC_OK)
 		rc = VC_ERR_IO;
+	if (rc != VC_OK)
+		vc_discard_partial (dest_path);
 	return rc;
 }
 
@@ -1815,6 +1817,31 @@ int vc_exfat_rename (VcVolume *volume, const char *path, const char *new_name)
 		ex_commit (volume, &g, d, slot, VC_DIR_REMOVE, &c2);
 	}
 	return rc;
+}
+
+int vc_exfat_space (VcVolume *volume, uint64_t *total_bytes, uint64_t *free_bytes)
+{
+	Exfat g;
+	int rc = load_geom (volume, &g);
+	if (rc != VC_OK)
+		return rc;
+	uint64_t free_n = 0;
+	vc_bytes buf (64 * 1024);
+	const uint64_t base = cluster_off (&g, g.bitmap_cluster);
+	for (uint64_t bit = 0; bit < g.cluster_count; bit += (uint64_t) buf.size () * 8)
+	{
+		if (vc_cancel_requested (volume))
+			return VC_ERR_CANCELLED;
+		const uint64_t bits = std::min <uint64_t> ((uint64_t) buf.size () * 8, g.cluster_count - bit);
+		if (read_all (volume, base + bit / 8, buf.data (), (size_t) ((bits + 7) / 8)) != VC_OK)
+			return VC_ERR_IO;
+		for (uint64_t i = 0; i < bits; ++i)
+			if (!((buf[(size_t) (i / 8)] >> (i % 8)) & 1))
+				++free_n;
+	}
+	*total_bytes = (uint64_t) g.cluster_count * g.cluster_size;
+	*free_bytes = free_n * g.cluster_size;
+	return VC_OK;
 }
 
 int vc_exfat_wipe_free (VcVolume *volume)

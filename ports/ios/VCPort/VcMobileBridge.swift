@@ -396,6 +396,15 @@ enum VcMobileBridge {
         return String(cString: buf)
     }
 
+    /// Free and total bytes of the filesystem inside the volume, or nil when
+    /// it cannot be counted.
+    static func space(_ handle: OpaquePointer) -> (free: UInt64, total: UInt64)? {
+        var total: UInt64 = 0
+        var free: UInt64 = 0
+        guard vc_space(handle, &total, &free) == 0 else { return nil }
+        return (free, total)
+    }
+
     static func protectionTriggered(_ handle: OpaquePointer) -> Bool {
         vc_protection_triggered(handle) != 0
     }

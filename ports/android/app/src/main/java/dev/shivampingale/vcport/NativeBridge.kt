@@ -30,10 +30,18 @@ object NativeBridge {
      * next cluster and returns -11, then the volume is flushed and freed. A
      * second close, or any call with the old handle afterwards, is harmless.
      */
+    /** See [InPlace]. Copies [fd], so the caller closes its own. Null when the file cannot be read where it is. */
+    external fun inPlaceAdd(fd: Int): String?
+    external fun inPlaceReady(path: String): Boolean
+    external fun inPlaceRemove(path: String)
+    /** The drive is going: reads by a volume opened from [path] now fail. */
+    external fun inPlaceRevoke(path: String)
     external fun closeVolume(handle: Long)
     /** Panic: close every open volume at once. Returns how many were open. */
     external fun closeAllVolumes(): Int
     external fun flushVolume(handle: Long)
+    /** Clear a stalled USB endpoint in both the drive and the phone. 0 or a negative errno. */
+    external fun usbClearHalt(fd: Int, endpoint: Int): Int
     external fun volumeSize(handle: Long): Long
     external fun listRoot(handle: Long): Array<String>
     external fun listDir(handle: Long, path: String, offset: Int): Array<String>
@@ -96,6 +104,8 @@ object NativeBridge {
     ): Int
     external fun generateKeyfile(path: String, size: Int): Int
     external fun volumeInfo(handle: Long): String?
+    /** [free, total] bytes of the filesystem inside the volume, or null when it cannot be counted. */
+    external fun volumeSpace(handle: Long): LongArray?
     external fun protectionTriggered(handle: Long): Boolean
     external fun benchmark(): String?
     external fun testVectors(): Int

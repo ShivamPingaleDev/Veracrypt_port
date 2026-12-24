@@ -99,6 +99,7 @@ fun OpenVolumeForm(
                 }
             }
             VcHint("USB/OTG file on a stick: Choose container. Whole-disk: Scan USB disks. See OTG Master. Nothing auto-mounts.")
+            VcHint(InPlace.HINT)
             otgSlot()
             Button(
                 onClick = onShareEncryptedPick,

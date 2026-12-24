@@ -16,9 +16,16 @@ extension ContentView {
                 Text("USB/OTG: pick a file on the stick in Files, then Open. See OTG Master. Whole-disk Open is not on iPhone.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Text(InPlaceContainer.hint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 if let url = containerURL {
-                    Text("Selected: \(url.lastPathComponent)")
-                    if isTemporaryContainer(url) {
+                    Text("Selected: \(containerName ?? url.lastPathComponent)")
+                    if InPlaceContainer.isInPlace(url) {
+                        Text("Read-only from its own file, without a copy.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if isTemporaryContainer(url) {
                         Text("On this phone until you save it to Files.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -31,9 +38,9 @@ extension ContentView {
                     Text("No file selected")
                 }
                 Button("Share encrypted file…") { shareEncImporterPresented = true }
-                if let url = containerURL {
+                if containerURL != nil {
                     Button("Share this encrypted file") {
-                        SystemShare.present(items: [url])
+                        if let file = containerFileToShare { SystemShare.present(items: [file]) }
                     }
                 }
             }

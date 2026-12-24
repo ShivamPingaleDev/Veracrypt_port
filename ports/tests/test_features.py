@@ -1143,9 +1143,14 @@ class HumanAndMachineFailureTests(unittest.TestCase):
         self.assertLess(back.index("ContainerSync.save"), back.index("wipeFile(cache)"))
         sync = read("ports/ios/VCPort/ContainerSync.swift")
         ios = sync.split("static func replaceWhole(")[1].split("static func patchInPlace(")[0]
-        self.assertLess(ios.index("copyItem"), ios.index("staged != expected"))
-        self.assertLess(ios.index("staged != expected"), ios.index("syncToDevice"))
-        self.assertLess(ios.index("syncToDevice"), ios.index("replaceItemAt"))
+        # The copy is flushed before the swap, and the swapped-in file after it.
+        self.assertLess(ios.index("guard copyToDevice("), ios.index("staged != expected"))
+        self.assertLess(ios.index("staged != expected"), ios.index("replaceItemAt"))
+        self.assertLess(ios.index("replaceItemAt"), ios.index("flushFile(url)"))
+        copy = function_body(sync, "copyToDevice")
+        self.assertLess(copy.index("output.write"), copy.index("return syncToDevice(output)"))
+        # A failed flush is never dropped: the result is always used.
+        self.assertNotRegex(sync, r"(?m)^\s*(_ = )?syncToDevice\(")
         self.assertNotIn("removeItem(at: url)", ios)
         self.assertIn(".vcport-new", ios)
         patch = sync.split("static func patchInPlace(")[1]

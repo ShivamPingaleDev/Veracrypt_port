@@ -626,10 +626,144 @@ static void test_hostile_names (const char *fs)
 	unlink (vol.c_str ());
 }
 
+/* vc_space: free bytes move by whole clusters with every write, come back
+ * after a delete, and match a second count after a reopen. */
+static void test_space (const char *fs, uint64_t size)
+{
+	printf ("\n%s: free space\n", fs);
+	std::string path = temp_path ("space");
+	expect (create (path, fs, size, 0) == VC_OK, "create");
+	VcVolume *v = open_vol (path);
+	if (!v)
+	{
+		expect (false, "open");
+		return;
+	}
+	uint64_t total = 0, before = 0, now = 0, t2 = 0;
+	expect (vc_space (v, &total, &before) == VC_OK, "count a new volume");
+	expect (before > 0 && before <= total && total <= vc_size (v) && total > vc_size (v) * 9 / 10,
+		"free <= total <= volume, and total is nearly the volume");
+	const std::string src = make_src (std::string (300001, 'x'));
+	expect (vc_import_file (v, "/", src.c_str (), "a.bin") == VC_OK, "import");
+	expect (vc_space (v, &t2, &now) == VC_OK && t2 == total, "total does not change");
+	const uint64_t used = before - now;
+	expect (used >= 300001 && used < 300001 + 65536, "free drops by the file rounded up to clusters");
+	const uint64_t after_import = now;
+	vc_close (v);
+	v = open_vol (path);
+	expect (v && vc_space (v, &t2, &now) == VC_OK && now == after_import, "same count after reopening");
+	expect (vc_delete_file (v, "/a.bin") == VC_OK && vc_space (v, &t2, &now) == VC_OK && now == before,
+		"delete gives all of it back");
+	expect (vc_space (v, nullptr, &now) == VC_ERR_ARGUMENT, "null argument refused");
+	vc_close (v);
+	expect (vc_space (v, &t2, &now) == VC_ERR_ARGUMENT, "closed handle refused");
+	unlink (src.c_str ());
+	unlink (path.c_str ());
+}
+
+/* An outer volume must not hint that a hidden one exists: same answer as a
+ * plain volume of that size. */
+static void test_space_hides_nested (void)
+{
+	printf ("\nfree space does not reveal a hidden volume\n");
+	uint64_t t[2] = {}, f[2] = {};
+	for (int i = 0; i < 2; ++i)
+	{
+		std::string path = temp_path ("spacehid");
+		expect (create (path, "FAT", 16u << 20, i ? 4u << 20 : 0) == VC_OK, "create");
+		VcVolume *v = open_vol (path);
+		expect (v && vc_space (v, &t[i], &f[i]) == VC_OK, "count");
+		vc_close (v);
+		unlink (path.c_str ());
+	}
+	expect (t[0] == t[1] && f[0] == f[1], "outer volume with a hidden one reports the same numbers");
+}
+
+static void test_other_filesystems (void)
+{
+	printf ("\nNTFS and ext are unsupported, not damaged\n");
+	std::string path = temp_path ("other");
+	expect (create (path, "FAT", 4u << 20, 0) == VC_OK, "create");
+	VcVolume *v = open_vol (path);
+	if (!v)
+	{
+		expect (false, "open");
+		return;
+	}
+	for (int kind = 0; kind < 3; ++kind)
+	{
+		std::vector<uint8_t> head (4096, 0);
+		if (kind == 0)
+		{
+			memcpy (&head[3], "NTFS    ", 8);
+			head[12] = 2; /* 512-byte sectors, 8 per cluster, zero FATs */
+			head[13] = 8;
+		}
+		else if (kind == 1)
+		{
+			head[1024 + 56] = 0x53;
+			head[1024 + 57] = 0xEF;
+		}
+		vc_write (v, 0, head.data (), head.size ());
+		const int want = kind == 2 ? VC_ERR_FORMAT : VC_ERR_UNSUPPORTED;
+		const char *name = kind == 0 ? "NTFS" : kind == 1 ? "ext" : "blank";
+		VcDirEntry e[2];
+		uint64_t a = 7, b = 7;
+		const std::string label = name;
+		expect (vc_list_dir (v, "/", e, 2) == want, (label + ": list").c_str ());
+		expect (vc_space (v, &a, &b) == want && a == 7 && b == 7, (label + ": space, outputs untouched").c_str ());
+		expect (vc_mkdir (v, "/", "d") == want, (label + ": nothing is written").c_str ());
+	}
+	vc_close (v);
+	unlink (path.c_str ());
+}
+
+/* Volume Expander grows a container but not the FAT inside it. Shrinking the
+ * boot sector's sector count gives the same mismatch. */
+static void test_fat_smaller_than_volume (void)
+{
+	printf ("\nFAT smaller than its container\n");
+	std::string path = temp_path ("small");
+	expect (create (path, "FAT", 16u << 20, 0) == VC_OK, "create");
+	VcVolume *v = open_vol (path);
+	uint8_t boot[512];
+	if (!v || vc_read (v, 0, boot, sizeof (boot)) != VC_OK)
+	{
+		expect (false, "open");
+		return;
+	}
+	const uint32_t half = (uint32_t) (vc_size (v) / 512 / 2);
+	boot[19] = (uint8_t) half;
+	boot[20] = (uint8_t) (half >> 8);
+	memset (boot + 32, 0, 4);
+	expect (half < 65536 && vc_write (v, 0, boot, sizeof (boot)) == VC_OK, "halve the filesystem");
+	const uint64_t end = (uint64_t) half * 512;
+	std::vector<uint8_t> tail ((size_t) (vc_size (v) - end), 0xA5), back (tail.size ());
+	vc_write (v, end, tail.data (), tail.size ());
+	uint64_t total = 0, avail = 0;
+	expect (vc_space (v, &total, &avail) == VC_OK && total <= end, "total stays inside the filesystem");
+	const std::string src = make_src (std::string (500000, 'y'));
+	int n = 0;
+	for (; n < 40; ++n)
+		if (vc_import_file (v, "/", src.c_str (), ("f" + std::to_string (n)).c_str ()) != VC_OK)
+			break;
+	expect (n > 5 && n < 40, "fills up at the filesystem's size");
+	expect (vc_read (v, end, back.data (), back.size ()) == VC_OK && back == tail, "nothing written past its end");
+	vc_close (v);
+	unlink (src.c_str ());
+	unlink (path.c_str ());
+}
+
 int main ()
 {
 	printf ("VC Port filesystem and header integrity\n");
 	vc_runtime_start ();
+	test_space ("FAT", 16u << 20);
+	test_space ("FAT", 4u << 20);
+	test_space ("exFAT", 16u << 20);
+	test_space_hides_nested ();
+	test_other_filesystems ();
+	test_fat_smaller_than_volume ();
 	test_fat_e5 ();
 	test_exfat_root_growth ();
 	test_exfat_nested ();

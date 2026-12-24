@@ -112,7 +112,9 @@ data class MountedVolume(
     val dirPath: String = "",
     val entries: List<VaultEntry> = emptyList(),
     val truncated: Boolean = false,
-    val readOnly: Boolean = false
+    val readOnly: Boolean = false,
+    /** Free space line for the Mounted tab. Empty when it could not be counted. */
+    val space: String = ""
 )
 
 internal enum class SaveBack { SAVED, MISSING, CHANGED, FAILED }
@@ -240,6 +242,10 @@ class MainActivity : AppCompatActivity() {
     /** #64: the container (URI or path) the remembered secret unlocked. */
     private var lastUnlockKey = ""
     private var pendingContainerPfd: ParcelFileDescriptor? = null
+    /** Native path of the selected container when it is read where it is. Empty otherwise. */
+    @Volatile
+    private var inPlacePick = ""
+    private var driveEjectReceiver: BroadcastReceiver? = null
     private val liveContainerPfds = mutableMapOf<Long, ParcelFileDescriptor>()
     /** Last SAF/cache copy failure (space vs unreadable). Read on the UI thread after bind. */
     private var lastContainerCopyError = ""
@@ -370,6 +376,24 @@ class MainActivity : AppCompatActivity() {
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        }
+        driveEjectReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                onDriveEjected(intent?.data?.path)
+            }
+        }
+        val ejectFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_MEDIA_EJECT)
+            addAction(Intent.ACTION_MEDIA_UNMOUNTED)
+            addAction(Intent.ACTION_MEDIA_REMOVED)
+            addAction(Intent.ACTION_MEDIA_BAD_REMOVAL)
+            addDataScheme("file")
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(driveEjectReceiver, ejectFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(driveEjectReceiver, ejectFilter)
         }
         usbPermissionReceiver = OtgUsb.registerPermissionReceiver(this) { device, granted ->
             usbPromptOpenState.value = false
@@ -508,19 +532,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-                    if (uri != null) {
-                        ShareHelper.persistRead(this@MainActivity, uri)
-                        incoming = null
-                        containerUri = uri
-                        containerLabel = ShareHelper.displayName(this@MainActivity, uri) ?: "container"
-                        copyContainerAsync(uri) { copied ->
-                            path = copied
-                            status = if (copied.isEmpty())
-                                lastContainerCopyError.ifEmpty { SizeUnits.APP_STORAGE_UNREADABLE }
-                            else
-                                "Selected $containerLabel. Open volume to browse folders here."
-                        }
-                    }
+                    if (uri != null) onContainerPicked(uri)
                 }
                 val shareEncPicker = rememberLauncherForActivityResult(
                     ActivityResultContracts.OpenMultipleDocuments()
@@ -1548,11 +1560,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
         screenOffReceiver = null
+        driveEjectReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (_: Exception) {
+            }
+        }
+        driveEjectReceiver = null
         idleHandler.removeCallbacks(idleRunnable)
         pendingOtgScsi?.close()
         pendingOtgScsi = null
         pendingOtgFile = null
         releaseAllContainerPfds()
+        releaseInPlacePick()
         super.onDestroy()
     }
 
@@ -1642,7 +1662,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun shouldWriteBack(vol: MountedVolume): Boolean {
-        if (vol.readOnly) return false
+        if (vol.readOnly || InPlace.isPath(vol.path)) return false
         if (OtgBlockStore.isPath(vol.path)) return false
         if (!nativePathIsInternal(vol.path)) return false
         val uri = mountSourceUri(vol) ?: return false
@@ -1834,6 +1854,8 @@ class MainActivity : AppCompatActivity() {
             emptyList()
         }
         clearMountedVolumeState()
+        // Keep no file on a drive open in the background. Open volume opens it again.
+        releaseInPlacePick()
         lastPlainFilesState.value.forEach { Hardening.wipeFile(it) }
         lastPlainFilesState.value = emptyList()
         passwordState.value = ""
@@ -1908,6 +1930,7 @@ class MainActivity : AppCompatActivity() {
     /** Full UI + RAM reset after create save or when every mount slot is empty. */
     private fun completeSessionReset(statusMessage: String) {
         wipeRamSecrets()
+        releaseInPlacePick()
         pathState.value = ""
         containerUriState.value = null
         containerLabelState.value = ""
@@ -2754,10 +2777,12 @@ class MainActivity : AppCompatActivity() {
         val finish = { resolved: String ->
             if (resolved.isEmpty()) {
                 onStatus(
-                    if (current.isEmpty() && uri == null)
-                        "Choose a container first."
-                    else
-                        "Could not read the container file. Choose it again from Files."
+                    when {
+                        current.isEmpty() && uri == null -> "Choose a container first."
+                        InPlace.isPath(current) && lastContainerCopyError.isNotEmpty() ->
+                            "This tool needs a full copy of the container. $lastContainerCopyError"
+                        else -> "Could not read the container file. Choose it again from Files."
+                    }
                 )
             } else {
                 if (resolved != pathState.value) pathState.value = resolved
@@ -2765,7 +2790,22 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (mountedVolumesState.value.isEmpty()) {
-            finish(ensureContainerPath(current, uri))
+            if (!InPlace.isPath(current)) {
+                finish(ensureContainerPath(current, uri, copyOnly = true))
+                return
+            }
+            beginWork("Copying container…")
+            Thread {
+                val resolved = try {
+                    ensureContainerPath(current, uri, copyOnly = true)
+                } catch (_: Exception) {
+                    ""
+                }
+                runOnUiThread {
+                    endWork()
+                    finish(resolved)
+                }
+            }.start()
             return
         }
         persistActiveMount(dirPathState.value, entriesState.value, listTruncatedState.value)
@@ -2775,7 +2815,7 @@ class MainActivity : AppCompatActivity() {
             val failed = outcomes.filter { it.hadSource && !it.saved }.map { it.label }
             // A saved mount's app copy is wiped; read the picked file again
             // here, off the UI thread (it can be gigabytes).
-            val resolved = if (failed.isEmpty()) ensureContainerPath(current, uri) else ""
+            val resolved = if (failed.isEmpty()) ensureContainerPath(current, uri, copyOnly = true) else ""
             runOnUiThread {
                 endWork()
                 clearMountedVolumeState()
@@ -2927,6 +2967,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Files returned [uri] for Choose container. */
+    internal fun onContainerPicked(uri: Uri) {
+        ShareHelper.persistRead(this, uri)
+        incomingState.value = null
+        containerUriState.value = uri
+        containerLabelState.value = ShareHelper.displayName(this, uri) ?: "container"
+        copyContainerAsync(uri) { copied ->
+            val label = containerLabelState.value
+            pathState.value = copied
+            statusState.value = when {
+                copied.isEmpty() -> lastContainerCopyError.ifEmpty { SizeUnits.APP_STORAGE_UNREADABLE }
+                InPlace.isPath(copied) -> InPlace.selected(label, tooBig = !readOnlyOpenState.value)
+                else -> "Selected $label. Open volume to browse folders here."
+            }
+        }
+    }
+
     private fun copyContainerAsync(uri: Uri, onDone: (String) -> Unit) {
         beginWork("Opening container…")
         Thread {
@@ -2950,6 +3007,48 @@ class MainActivity : AppCompatActivity() {
         pendingContainerPfd = null
     }
 
+    private fun releaseInPlacePick() {
+        val path = inPlacePick
+        inPlacePick = ""
+        if (path.isNotEmpty()) NativeBridge.inPlaceRemove(path)
+    }
+
+    /** Native path that reads [uri] where it is, or "" when its provider cannot do that. */
+    private fun pickInPlace(uri: Uri): String {
+        val path = try {
+            contentResolver.openFileDescriptor(uri, "r")?.use { NativeBridge.inPlaceAdd(it.fd) }
+        } catch (_: Exception) {
+            null
+        }
+        inPlacePick = path.orEmpty()
+        return inPlacePick
+    }
+
+    /**
+     * Android kills an app that still has a file open on a drive being
+     * ejected. Stop reads from containers on it at once, then close them.
+     */
+    internal fun onDriveEjected(root: String?) {
+        val uri = containerUriState.value
+        if (inPlacePick.isNotEmpty() && uri != null && InPlace.onDrive(uri.toString(), root)) {
+            NativeBridge.inPlaceRevoke(inPlacePick)
+            inPlacePick = ""
+            if (InPlace.isPath(pathState.value)) {
+                pathState.value = ""
+                containerUriState.value = null
+                containerLabelState.value = ""
+                statusState.value = "The drive was removed. Plug it back in and choose the container again."
+            }
+        }
+        val victims = mountedVolumesState.value.filter { InPlace.isPath(it.path) && InPlace.onDrive(it.uriKey, root) }
+        if (victims.isEmpty()) return
+        victims.forEach { NativeBridge.inPlaceRevoke(it.path) }
+        pendingUsbLoss += victims.map { it.handle }
+        pendingUsbLossReason = "was removed"
+        if (!busyState.value) closeLostUsbVolumes()
+        else statusState.value = "The drive was removed. Closing its volume when the current task stops…"
+    }
+
     private fun releaseAllContainerPfds() {
         releasePendingPfd()
         liveContainerPfds.values.forEach {
@@ -2964,6 +3063,7 @@ class MainActivity : AppCompatActivity() {
     private fun nativePathIsInternal(nativePath: String): Boolean {
         return nativePath.startsWith("/proc/self/fd/") ||
             OtgBlockStore.isPath(nativePath) ||
+            InPlace.isPath(nativePath) ||
             nativePath.startsWith(cacheDir.absolutePath) ||
             nativePath.startsWith(filesDir.absolutePath)
     }
@@ -2971,6 +3071,7 @@ class MainActivity : AppCompatActivity() {
     private fun containerPathUsable(path: String): Boolean {
         if (path.isEmpty() || path.startsWith("/proc/self/fd/")) return false
         if (OtgBlockStore.isPath(path)) return OtgBlockStore.isReady(path)
+        if (InPlace.isPath(path)) return NativeBridge.inPlaceReady(path)
         val file = File(path)
         return file.isFile && file.canRead() && file.length() > 0L
     }
@@ -2979,12 +3080,12 @@ class MainActivity : AppCompatActivity() {
      * Home / Dismount closes SAF descriptors. `/proc/self/fd/N` is then a dead
      * path, and native open reports "Could not read the container file."
      * Copy into cache so Open still has a real file. Never pass a proc fd path
-     * to VeraCrypt File::Open.
+     * to VeraCrypt File::Open. [copyOnly] is for tools that write to the file.
      */
-    private fun ensureContainerPath(path: String, uri: Uri?): String {
-        if (containerPathUsable(path)) return path
+    private fun ensureContainerPath(path: String, uri: Uri?, copyOnly: Boolean = false): String {
+        if (containerPathUsable(path) && !(copyOnly && InPlace.isPath(path))) return path
         if (uri != null) {
-            val bound = bindContainer(uri)
+            val bound = bindContainer(uri, copyOnly)
             if (containerPathUsable(bound)) return bound
         }
         return ""
@@ -3003,6 +3104,7 @@ class MainActivity : AppCompatActivity() {
         pendingOtgScsi = null
         pendingOtgFile = null
         pendingUsbLoss.clear()
+        releaseInPlacePick()
         otgCandidatesState.value = emptyList()
         otgDevicesState.value = emptyList()
         usbPromptDevicesState.value = emptyList()
@@ -3079,14 +3181,16 @@ class MainActivity : AppCompatActivity() {
         Thread {
             for (v in victims) {
                 if (NativeBridge.isOpen(v.handle)) NativeBridge.closeVolume(v.handle)
-                OtgBlockStore.release(v.path, flush = false)
+                if (OtgBlockStore.isPath(v.path)) OtgBlockStore.release(v.path, flush = false)
             }
             runOnUiThread {
                 endWork()
                 for (v in victims) {
-                    finishDismountAt(-1, v, MountSaveOutcome(saved = false, hadSource = true, label = v.label))
+                    finishDismountAt(-1, v, MountSaveOutcome(saved = false, hadSource = !InPlace.isPath(v.path), label = v.label))
                 }
-                statusState.value = MountReport.usbLost(victims.map { it.label }, why)
+                statusState.value =
+                    if (victims.all { InPlace.isPath(it.path) }) InPlace.ejected(victims.map { it.label })
+                    else MountReport.usbLost(victims.map { it.label }, why)
             }
         }.start()
     }
@@ -3102,7 +3206,9 @@ class MainActivity : AppCompatActivity() {
             try {
                 pendingOtgScsi?.close()
                 pendingOtgScsi = null
-                val scsi = OtgScsi.open(OtgUsb.manager(this), device)
+                val scsi = OtgScsi.open(OtgUsb.manager(this), device) {
+                    runOnUiThread { onUsbDeviceLost(device.deviceName, "had its card changed or taken out, or stopped answering properly") }
+                }
                 val cands = OtgPartitions.probe(scsi)
                 runOnUiThread {
                     pendingOtgScsi = scsi
@@ -3134,14 +3240,22 @@ class MainActivity : AppCompatActivity() {
         OtgMountShare.notify(this)
     }
 
-    private fun bindContainer(uri: Uri): String {
+    private fun bindContainer(uri: Uri, copyOnly: Boolean = false): String {
         releasePendingPfd()
+        releaseInPlacePick()
         if (uri.scheme == "file") {
             val p = uri.path
             if (!p.isNullOrEmpty() && containerPathUsable(p)) return p
         }
+        if (!copyOnly && uri.scheme == "content" && (readOnlyOpenState.value || tooBigToCopy(uri))) {
+            val direct = pickInPlace(uri)
+            if (direct.isNotEmpty()) return direct
+        }
         return copyToCache(uri)
     }
+
+    private fun tooBigToCopy(uri: Uri): Boolean =
+        SizeUnits.shortageInAppStorage(uriLength(uri), cacheDir.usableSpace) != null
 
     private fun openVolumeWithFactors(
         path: String,
@@ -3159,7 +3273,24 @@ class MainActivity : AppCompatActivity() {
         onEntries: (List<VaultEntry>) -> Unit,
         onStatus: (String) -> Unit
     ) {
-        val resolved = ensureContainerPath(path, containerUriState.value)
+        val picked = containerUriState.value
+        if (!readOnly && picked != null && InPlace.isPath(path) && !tooBigToCopy(picked)) {
+            // Chosen with Read-only ticked and unticked since: changes need the copy.
+            copyContainerAsync(picked) { copied ->
+                pathState.value = copied
+                if (copied.isEmpty()) {
+                    onStatus(lastContainerCopyError.ifEmpty { SizeUnits.APP_STORAGE_UNREADABLE })
+                } else {
+                    openVolumeWithFactors(
+                        copied, password, pimText, useTextPassword, keyfileUris, useBackupHeader, readOnly,
+                        trueCryptMode, protectHidden, hiddenPassword, hiddenPimText, onHandle, onEntries, onStatus
+                    )
+                }
+            }
+            return
+        }
+        val resolved = ensureContainerPath(path, picked)
+        val inPlace = InPlace.isPath(resolved)
         if (resolved.isEmpty()) {
             onStatus(
                 if (path.isEmpty() && containerUriState.value == null)
@@ -3208,7 +3339,7 @@ class MainActivity : AppCompatActivity() {
                     if (trueCryptMode) 0 else Pim.value(pimText),
                     useBackupHeader,
                     temps.map { it.absolutePath }.toTypedArray(),
-                    readOnly,
+                    readOnly || inPlace,
                     protectHidden,
                     if (protectHidden) hiddenPassword else "",
                     if (protectHidden) Pim.value(hiddenPimText) else 0
@@ -3226,6 +3357,7 @@ class MainActivity : AppCompatActivity() {
                 val truncated = parsed.any { it.name == "!truncated!" }
                 val files = parsed.filter { it.name != "!error!" && it.name != "!truncated!" }
                 val volumeBytes = NativeBridge.volumeSize(result)
+                val space = spaceLine(result)
                 runOnUiThread {
                     try {
                     endWork()
@@ -3237,6 +3369,8 @@ class MainActivity : AppCompatActivity() {
                             liveContainerPfds[result] = pfd
                             pendingContainerPfd = null
                         }
+                        // The open volume has its own descriptor.
+                        if (inPlace) releaseInPlacePick()
                         persistActiveMount(dirPathState.value, entriesState.value, listTruncatedState.value)
                         val label = containerLabelState.value.ifEmpty { File(resolved).name }
                         val uriKey = containerUriState.value?.toString() ?: resolved
@@ -3248,7 +3382,8 @@ class MainActivity : AppCompatActivity() {
                             dirPath = "",
                             entries = files,
                             truncated = truncated,
-                            readOnly = readOnly
+                            readOnly = readOnly || inPlace,
+                            space = space
                         )
                         mountedVolumesState.value = next
                         refreshDocumentRoots()
@@ -3263,7 +3398,8 @@ class MainActivity : AppCompatActivity() {
                         tabState.intValue = 2
                         armIdleTimer()
                         var msg = "Mounted in this app. Size $volumeBytes bytes. Slots are on the Mounted tab. Tap a folder to open it, or a file to select it. Copy to volume moves selected files into another mounted container."
-                        if (readOnly) msg = "Read-only. Writes are refused. $msg"
+                        if (inPlace) msg = "${InPlace.mounted(tooBig = !readOnly)} $msg"
+                        else if (readOnly) msg = "Read-only. Writes are refused. $msg"
                         if (next.size > 1) msg = "${next.size} volumes mounted. $msg"
                         if (protectHidden) msg = "Hidden volume is being protected against damage. $msg"
                         if (truncated) msg += " Listing truncated at ${NativeBridge.LIST_UI_MAX} entries. Tap Load more."
@@ -3515,6 +3651,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Free space inside the volume. Call off the main thread: the first count reads the whole FAT. */
+    private fun spaceLine(handle: Long): String =
+        NativeBridge.volumeSpace(handle)?.let { SizeUnits.spaceLine(it[0], it[1]) } ?: ""
+
     internal fun loadDir(
         handle: Long,
         path: String,
@@ -3531,8 +3671,12 @@ class MainActivity : AppCompatActivity() {
                 val offset = if (append) entriesState.value.size else 0
                 val listed = NativeBridge.listDir(handle, if (path.isEmpty()) "/" else path, offset)
                 val parsed = listed.mapNotNull { parseEntry(it) }
+                val space = spaceLine(handle)
                 runOnUiThread {
                     endWork()
+                    mountedVolumesState.value = mountedVolumesState.value.map {
+                        if (it.handle == handle) it.copy(space = space) else it
+                    }
                     if (parsed.size == 1 && parsed[0].name == "!error!") {
                         onStatus(listErrorMessage(parsed[0].size.toInt()))
                         return@runOnUiThread
@@ -3597,7 +3741,7 @@ class MainActivity : AppCompatActivity() {
 
     internal fun listErrorMessage(code: Int): String {
         return when (code) {
-            -6 -> coded(code, "Opened the volume, but the filesystem is NTFS or otherwise unsupported. FAT and exFAT work here.")
+            -6 -> coded(code, "This container uses NTFS, ext, or another filesystem VC Port does not open. It is not damaged. FAT and exFAT work here.")
             -4 -> coded(code, "Could not list that folder path.")
             -5 -> coded(code, "Not enough memory to list the folder.")
             -1 -> coded(code, "Could not read the folder from the volume.")
@@ -4365,11 +4509,12 @@ class MainActivity : AppCompatActivity() {
                 val parsed = listed.mapNotNull { parseEntry(it) }
                 val truncated = parsed.any { it.name == "!truncated!" }
                 val files = parsed.filter { it.name != "!error!" && it.name != "!truncated!" }
+                val space = spaceLine(handle)
                 runOnUiThread {
                     val list = mountedVolumesState.value.toMutableList()
                     val i = list.indexOfFirst { it.handle == handle }
                     if (i >= 0) {
-                        list[i] = list[i].copy(entries = files, truncated = truncated)
+                        list[i] = list[i].copy(entries = files, truncated = truncated, space = space)
                         mountedVolumesState.value = list
                     }
                 }

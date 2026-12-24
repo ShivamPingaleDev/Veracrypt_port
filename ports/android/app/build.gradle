@@ -108,6 +108,11 @@ android {
     composeOptions {
         kotlinCompilerExtensionVersion '1.5.14'
     }
+    sourceSets {
+        // USB tests against simulated sticks: on the build machine and on a phone.
+        test.java.srcDirs += 'src/sharedTest/java'
+        androidTest.java.srcDirs += 'src/sharedTest/java'
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

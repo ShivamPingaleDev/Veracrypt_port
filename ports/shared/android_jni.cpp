@@ -16,9 +16,13 @@
 #include <string>
 #include <vector>
 #ifdef __linux__
+#include <errno.h>
+#include <linux/usbdevice_fs.h>
+#include <sys/ioctl.h>
 #include <sys/prctl.h>
 #endif
 #include "jni_utf.h"
+#include "vc_inplace.h"
 #include "vc_mobile.h"
 #include "vc_otg_dev.h"
 
@@ -309,6 +313,39 @@ Java_dev_shivampingale_vcport_NativeBridge_openVolume(
 	if (!volume)
 		return (jlong) error;
 	return (jlong) volume;
+}
+
+/* A picked file read where it is (vc_inplace.h). Null when it cannot be. */
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_inPlaceAdd(JNIEnv *env, jobject, jint fd)
+{
+	char path[64];
+	if (vc_inplace_add((int) fd, path, sizeof(path)) != VC_OK)
+		return nullptr;
+	return jni_new_string(env, path);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_inPlaceReady(JNIEnv *env, jobject, jstring path)
+{
+	std::string cPath;
+	return jni_copy_utf(env, path, cPath) == VC_OK && vc_inplace_ready(cPath.c_str()) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_inPlaceRemove(JNIEnv *env, jobject, jstring path)
+{
+	std::string cPath;
+	if (jni_copy_utf(env, path, cPath) == VC_OK)
+		vc_inplace_remove(cPath.c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_inPlaceRevoke(JNIEnv *env, jobject, jstring path)
+{
+	std::string cPath;
+	if (jni_copy_utf(env, path, cPath) == VC_OK)
+		vc_inplace_revoke(cPath.c_str());
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -776,6 +813,21 @@ Java_dev_shivampingale_vcport_NativeBridge_volumeInfo(JNIEnv *env, jobject, jlon
 	return jni_new_string(env, buf);
 }
 
+/* [free, total] in bytes, or null when the filesystem cannot be counted. */
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_volumeSpace(JNIEnv *env, jobject, jlong handle)
+{
+	uint64_t total = 0, avail = 0;
+	if (!jni_live_handle(handle) || vc_space((VcVolume *) handle, &total, &avail) != VC_OK)
+		return nullptr;
+	jlongArray out = env->NewLongArray(2);
+	if (!out)
+		return nullptr;
+	const jlong v[2] = { (jlong) avail, (jlong) total };
+	env->SetLongArrayRegion(out, 0, 2, v);
+	return out;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_dev_shivampingale_vcport_NativeBridge_protectionTriggered(JNIEnv *, jobject, jlong handle)
 {
@@ -864,6 +916,19 @@ Java_dev_shivampingale_vcport_NativeBridge_startRuntime(JNIEnv *, jobject)
 {
 	/* Feature probe only. vc_runtime_start runs on open, create, and tools. */
 	vc_runtime_prepare();
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_usbClearHalt(JNIEnv *, jobject, jint fd, jint endpoint)
+{
+#ifdef __linux__
+	unsigned int ep = (unsigned int) endpoint;
+	return ioctl(fd, USBDEVFS_CLEAR_HALT, &ep) == 0 ? 0 : -errno;
+#else
+	(void) fd;
+	(void) endpoint;
+	return -1;
+#endif
 }
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *)

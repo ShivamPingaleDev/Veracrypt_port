@@ -17,6 +17,7 @@
 #include "vc_utf16.h"
 #include "vc_test_faults.h"
 #include "vc_dir_store.h"
+#include "vc_inplace.h"
 
 /* Before VeraCrypt headers: SharedPtr.h #defines shared_ptr. */
 #include <condition_variable>
@@ -84,6 +85,10 @@ struct VcVolume
 	bool closing = false;
 	/* Set by vc_close. Long copy loops stop at the next cluster. */
 	std::atomic <bool> cancel {false};
+	/* Last vc_space answer. Any vc_write drops it. Guarded by io. */
+	bool space_known = false;
+	uint64_t space_total = 0;
+	uint64_t space_free = 0;
 };
 
 /* Handle table (#13). vc_open does not give callers the address of its
@@ -449,6 +454,14 @@ VcVolume *vc_open (const VcOpenOptions *options, int *error)
 		return nullptr;
 	}
 
+	/* The original file itself: nothing may be written to it. */
+	if (vc_inplace_is_path (options->path) && !options->read_only)
+	{
+		if (error)
+			*error = VC_ERR_ARGUMENT;
+		return nullptr;
+	}
+
 	try
 	{
 		if (ensure_official_self_test () != VC_OK)
@@ -740,6 +753,7 @@ int vc_write (VcVolume *volume, uint64_t offset, const void *buffer, size_t size
 		if (offset > vsize || (uint64_t) size > vsize - offset)
 			return VC_ERR_ARGUMENT;
 	}
+	volume->space_known = false;
 	if (IoFault (VC_IO_WRITE))
 		return VC_ERR_IO;
 	try
@@ -810,9 +824,11 @@ struct FatGeom
 	int fat12;
 	uint32_t fsinfo_sector;
 	mutable int fsinfo_done;
+	/* Clusters the boot sector's own sector count has room for. */
+	uint32_t clusters;
 };
 
-static int fat_load_geom (VcVolume *volume, FatGeom *g)
+static int fat_parse_geom (VcVolume *volume, FatGeom *g)
 {
 	uint32_t sector = vc_sector_size (volume);
 	if (sector < 512)
@@ -880,6 +896,7 @@ static int fat_load_geom (VcVolume *volume, FatGeom *g)
 	uint32_t used = g->reserved + g->fats * g->fat_size_sectors + rootSecs;
 	uint32_t dataSecs = totalSecs > used ? totalSecs - used : 0;
 	uint32_t clusters = g->sectors_per_cluster ? dataSecs / g->sectors_per_cluster : 0;
+	g->clusters = clusters;
 	/* MS FAT: CountOfClusters < 4085 is FAT12, not the OEM "FAT16" string. */
 	if (!g->fat32 && clusters < 4085u)
 		g->fat12 = 1;
@@ -900,6 +917,24 @@ static int fat_load_geom (VcVolume *volume, FatGeom *g)
 
 /* fat_next's answer when the FAT itself cannot be read. Never a valid link,
  * never free (0), and fat_step turns it into VC_ERR_IO (#50). */
+/* A healthy filesystem this app does not read, not a damaged FAT. Only asked
+ * once the boot sector has failed the FAT checks. NTFS has its name in the
+ * boot sector; ext2/3/4 have a magic number in the superblock at 1024. */
+static bool other_filesystem (VcVolume *volume)
+{
+	uint8_t oem[8];
+	uint8_t magic[2];
+	if (vc_read (volume, 3, oem, sizeof (oem)) == VC_OK && memcmp (oem, "NTFS    ", 8) == 0)
+		return true;
+	return vc_read (volume, 1024 + 56, magic, sizeof (magic)) == VC_OK && u16le (magic) == 0xEF53u;
+}
+
+static int fat_load_geom (VcVolume *volume, FatGeom *g)
+{
+	int rc = fat_parse_geom (volume, g);
+	return rc == VC_ERR_FORMAT && other_filesystem (volume) ? VC_ERR_UNSUPPORTED : rc;
+}
+
 static const uint32_t VC_FAT_READ_FAILED = 0xFFFFFFFFu;
 
 static uint32_t fat12_get (VcVolume *volume, const FatGeom *g, uint32_t cluster)
@@ -1515,6 +1550,8 @@ static int vc_export_file_unguarded (VcVolume *volume, const char *path, const c
 	rc = fat_copy_file (volume, &entry, nullptr, 0, nullptr, out);
 	if (fclose (out) != 0 && rc == VC_OK)
 		rc = VC_ERR_IO;
+	if (rc != VC_OK)
+		vc_discard_partial (dest_path);
 	return rc;
 }
 
@@ -1535,6 +1572,11 @@ static uint32_t fat_max_cluster (VcVolume *volume, const FatGeom *g)
 	if (sz <= g->data_offset + g->cluster_size)
 		return 2;
 	uint32_t clusters = (uint32_t) ((sz - g->data_offset) / g->cluster_size);
+	/* The filesystem can be smaller than the volume (Volume Expander grows the
+	 * container, not a FAT inside it). Its FAT has no entries past its own
+	 * last cluster, so nothing beyond that may be counted or allocated. */
+	if (clusters > g->clusters)
+		clusters = g->clusters;
 	uint32_t maxc = clusters + 1;
 	if (g->fat12 && maxc > 0xFF4u)
 		maxc = 0xFF4u;
@@ -2634,6 +2676,81 @@ static int vc_rename_unguarded (VcVolume *volume, const char *path, const char *
 		vc_secure_wipe (&tmp, sizeof (tmp));
 	}
 	return rc;
+}
+
+/* Free clusters, read from the FAT itself. The FAT32 FSInfo count is only a
+ * hint and can be stale, so it is not used. */
+static int fat_count_free (VcVolume *volume, const FatGeom *g, uint64_t *total, uint64_t *free_bytes)
+{
+	const uint32_t maxc = fat_max_cluster (volume, g);
+	const uint64_t fatBytes = (uint64_t) g->fat_size_sectors * g->bytes_per_sector;
+	uint64_t free_n = 0;
+	if (g->fat12)
+	{
+		for (uint32_t c = 2; c <= maxc; ++c)
+		{
+			uint32_t v = fat12_get (volume, g, c);
+			if (v == VC_FAT_READ_FAILED)
+				return VC_ERR_IO;
+			if (v == 0)
+				++free_n;
+		}
+	}
+	else
+	{
+		const uint32_t width = g->fat32 ? 4 : 2;
+		const uint64_t end = ((uint64_t) maxc + 1) * width;
+		if (end > fatBytes)
+			return VC_ERR_FORMAT;
+		vc_bytes buf (64 * 1024);
+		for (uint64_t at = 0; at < end; at += buf.size ())
+		{
+			if (vc_cancel_requested (volume))
+				return VC_ERR_CANCELLED;
+			const size_t n = (size_t) std::min <uint64_t> (buf.size (), end - at);
+			if (vc_read (volume, g->fat_offset + at, &buf[0], n) != VC_OK)
+				return VC_ERR_IO;
+			for (size_t i = at == 0 ? 2 * width : 0; i < n; i += width)
+			{
+				if ((g->fat32 ? (u32le (&buf[i]) & 0x0FFFFFFFu) : u16le (&buf[i])) == 0)
+					++free_n;
+			}
+		}
+	}
+	*total = (uint64_t) (maxc - 1) * g->cluster_size;
+	*free_bytes = free_n * g->cluster_size;
+	return VC_OK;
+}
+
+static int vc_space_unguarded (VcVolume *volume, uint64_t *total_bytes, uint64_t *free_bytes)
+{
+	VC_ENTER_RC (volume);
+	if (!total_bytes || !free_bytes)
+		return VC_ERR_ARGUMENT;
+	if (!volume->space_known)
+	{
+		uint64_t total = 0, avail = 0;
+		int rc = vc_exfat_probe (volume);
+		if (rc < 0)
+			return rc;
+		if (rc)
+			rc = vc_exfat_space (volume, &total, &avail);
+		else
+		{
+			FatGeom geom;
+			rc = fat_load_geom (volume, &geom);
+			if (rc == VC_OK)
+				rc = fat_count_free (volume, &geom, &total, &avail);
+		}
+		if (rc != VC_OK)
+			return rc;
+		volume->space_total = total;
+		volume->space_free = avail;
+		volume->space_known = true;
+	}
+	*total_bytes = volume->space_total;
+	*free_bytes = volume->space_free;
+	return VC_OK;
 }
 
 static int vc_wipe_free_space_unguarded (VcVolume *volume)
@@ -4072,6 +4189,11 @@ int vc_rename (VcVolume *volume, const char *path, const char *new_name)
 int vc_wipe_free_space (VcVolume *volume)
 {
 	return vc_fs_guard ([&] () { return vc_wipe_free_space_unguarded (volume); });
+}
+
+int vc_space (VcVolume *volume, uint64_t *total_bytes, uint64_t *free_bytes)
+{
+	return vc_fs_guard ([&] () { return vc_space_unguarded (volume, total_bytes, free_bytes); });
 }
 
 int vc_export_file_max (VcVolume *volume, const char *path, const char *dest_path, uint64_t max_bytes)

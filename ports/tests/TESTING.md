@@ -15,6 +15,30 @@ ports/tests/run-all.sh
 python3 ports/tests/test_quality.py
 ```
 
+## Saved results
+
+`ports/scripts/test_report.py` runs the tests and saves every check as files in
+`ports/test-results/` (not committed): `summary.md`, `checks.csv`,
+`measurements.csv`, `results.json` and the full logs.
+
+```
+ports/scripts/test_report.py                 # native + host
+ports/scripts/test_report.py sanitized       # native under ASan + UBSan
+ports/scripts/test_report.py unit            # Kotlin unit tests, no phone
+ports/scripts/test_report.py ios             # simulator walk (Mac)
+ports/scripts/test_report.py android         # the one attached phone or emulator
+```
+
+A suite that crashes, times out, cannot start or reports no checks is a
+failure. `--compare OLD/results.json` lists checks that passed before and do
+not now, including ones that no longer exist. The Android run waits until the
+phone is below 38 °C and at least 25% charged, runs one class at a time, and
+records its temperature and battery use. Install a fresh debug build only on
+a phone without a VC Port you still need: Gradle removes the app afterwards.
+
+A native test reports a number by printing `data <name> <value> <unit>`; an
+Android test logs the same line with the tag `VcPortData`.
+
 ## Native tests under sanitizers
 
 `ports/shared/run_native_sanitized.sh` builds every native host test with
