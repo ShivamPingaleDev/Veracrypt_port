@@ -251,11 +251,27 @@ enum ContainerSync {
         return SourceStamp(size: Int64(size), modified: values.contentModificationDate)
     }
 
-    /// Push file data to the device, not only the drive's cache.
-    static func syncToDevice(_ handle: FileHandle) {
-        if fcntl(handle.fileDescriptor, F_FULLFSYNC) == -1 {
-            _ = fsync(handle.fileDescriptor)
+    /// Push file data to the device, not only the drive's cache. False means
+    /// the data may not be stored, and the save must not be called done.
+    static func syncToDevice(_ handle: FileHandle) -> Bool {
+        deviceFlush(handle.fileDescriptor)
+    }
+
+    /// A var only so tests can make a flush fail.
+    static var deviceFlush: (Int32) -> Bool = flushDescriptor
+
+    /// fsync stands in only where the file system has no F_FULLFSYNC. After a
+    /// real IO error it is not asked: the kernel reports a lost write once,
+    /// so a second flush can succeed with the data gone.
+    static func flushDescriptor(_ fd: Int32) -> Bool {
+        while fcntl(fd, F_FULLFSYNC) == -1 {
+            switch errno {
+            case EINTR: continue
+            case ENOTSUP, EOPNOTSUPP, ENOTTY, EINVAL: return fsync(fd) == 0
+            default: return false
+            }
         }
+        return true
     }
 
     // MARK: Copy in
@@ -280,6 +296,7 @@ enum ContainerSync {
                 result = .failure(.readFailed)
                 return
             }
+            bypassCache(input)
             defer { try? input.close() }
             try? FileManager.default.removeItem(at: dest)
             guard FileManager.default.createFile(atPath: dest.path, contents: nil),
@@ -287,6 +304,7 @@ enum ContainerSync {
                 result = .failure(.readFailed)
                 return
             }
+            bypassCache(output)
             defer { try? output.close() }
             var digests: [Data] = []
             var copied: Int64 = 0
@@ -324,8 +342,7 @@ enum ContainerSync {
                 return
             }
             // Check the app copy from storage, not from memory, before use.
-            syncToDevice(output)
-            guard deviceDigests(dest) == digests else {
+            guard syncToDevice(output), deviceDigests(dest) == digests else {
                 result = .failure(.readFailed)
                 return
             }
@@ -425,12 +442,48 @@ enum ContainerSync {
         return outcome
     }
 
+    /// Keep this handle's reads and writes out of the page cache. Writers
+    /// need it as much as readers: F_NOCACHE does not drop pages that are
+    /// already cached, so a read-back after a cached write can be answered
+    /// from memory instead of from the drive.
+    static func bypassCache(_ handle: FileHandle) {
+        _ = fcntl(handle.fileDescriptor, F_NOCACHE, 1)
+    }
+
     /// Open for reading past the page cache, so a check sees what the
     /// device holds and not what the app just wrote into memory.
     static func uncachedReader(_ url: URL) -> FileHandle? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        _ = fcntl(handle.fileDescriptor, F_NOCACHE, 1)
+        bypassCache(handle)
         return handle
+    }
+
+    /// Copy past the page cache and flush. False when any step failed; the
+    /// caller removes what was written.
+    static func copyToDevice(from: URL, to: URL) -> Bool {
+        guard let input = try? FileHandle(forReadingFrom: from) else { return false }
+        defer { try? input.close() }
+        guard FileManager.default.createFile(atPath: to.path, contents: nil),
+              let output = try? FileHandle(forWritingTo: to) else { return false }
+        defer { try? output.close() }
+        bypassCache(output)
+        do {
+            while true {
+                let chunk = try autoreleasepool { try input.read(upToCount: chunkSize) ?? Data() }
+                if chunk.isEmpty { break }
+                try output.write(contentsOf: chunk)
+            }
+        } catch {
+            return false
+        }
+        return syncToDevice(output)
+    }
+
+    /// Flush a file that is already in place, such as one just swapped in.
+    static func flushFile(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forUpdating: url) else { return false }
+        defer { try? handle.close() }
+        return syncToDevice(handle)
     }
 
     /// SHA-256 of each listed chunk, read from the device.
@@ -464,7 +517,7 @@ enum ContainerSync {
     }
 
     /// Full copy beside the original, flushed, read back and checked chunk by
-    /// chunk, then swapped in, then the swapped-in file is read back too. The
+    /// chunk, then swapped in, then flushed and read back once more. The
     /// original is untouched until the swap; any mismatch before it fails
     /// closed with the original intact.
     static func replaceWhole(cache: URL, source: URL, expected: Int64, digests: [Data]) -> Outcome {
@@ -478,18 +531,15 @@ enum ContainerSync {
                 if fm.fileExists(atPath: staging.path) {
                     try fm.removeItem(at: staging)
                 }
-                try fm.copyItem(at: cache, to: staging)
+                guard copyToDevice(from: cache, to: staging) else {
+                    try? fm.removeItem(at: staging)
+                    return
+                }
                 let staged = Int64(AppStorageSpace.fileSize(staging))
                 if expected <= 0 || staged != expected {
                     try? fm.removeItem(at: staging)
                     return
                 }
-                guard let handle = try? FileHandle(forUpdating: staging) else {
-                    try? fm.removeItem(at: staging)
-                    return
-                }
-                syncToDevice(handle)
-                try? handle.close()
                 guard deviceDigests(staging) == digests else {
                     try? fm.removeItem(at: staging)
                     return
@@ -499,7 +549,7 @@ enum ContainerSync {
                 } else {
                     try fm.moveItem(at: staging, to: url)
                 }
-                outcome = deviceDigests(url) == digests ? .replaced : .verifyFailed
+                outcome = flushFile(url) && deviceDigests(url) == digests ? .replaced : .verifyFailed
             } catch {
                 try? fm.removeItem(at: staging)
             }
@@ -536,6 +586,9 @@ enum ContainerSync {
                 try? input.close()
                 try? output.close()
             }
+            bypassCache(output)
+            // A drive that cannot flush is not written to at all.
+            guard syncToDevice(output) else { return }
             var wrote = 0
             var headersStarted = false
             let size = Int64(AppStorageSpace.fileSize(cache))
@@ -545,7 +598,10 @@ enum ContainerSync {
                     if n == firstHeader && !headersStarted {
                         // Data is on the device before any header changes.
                         headersStarted = true
-                        syncToDevice(output)
+                        guard syncToDevice(output) else {
+                            outcome = wrote == 0 ? .failed : .partlyWritten
+                            return
+                        }
                     }
                     let offset = UInt64(i) * UInt64(chunkSize)
                     try input.seek(toOffset: offset)
@@ -560,12 +616,11 @@ enum ContainerSync {
                     wrote += 1
                     progress((n + 1) * 90 / max(chunks.count, 1))
                 }
-                syncToDevice(output)
             } catch {
                 outcome = wrote == 0 ? .failed : .partlyWritten
                 return
             }
-            guard let back = deviceDigests(url, chunks: chunks) else {
+            guard syncToDevice(output), let back = deviceDigests(url, chunks: chunks) else {
                 outcome = .verifyFailed
                 return
             }

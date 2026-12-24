@@ -3206,7 +3206,9 @@ class MainActivity : AppCompatActivity() {
             try {
                 pendingOtgScsi?.close()
                 pendingOtgScsi = null
-                val scsi = OtgScsi.open(OtgUsb.manager(this), device)
+                val scsi = OtgScsi.open(OtgUsb.manager(this), device) {
+                    runOnUiThread { onUsbDeviceLost(device.deviceName, "had its card changed or taken out, or stopped answering properly") }
+                }
                 val cands = OtgPartitions.probe(scsi)
                 runOnUiThread {
                     pendingOtgScsi = scsi

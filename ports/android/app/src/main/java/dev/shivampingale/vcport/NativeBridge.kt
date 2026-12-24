@@ -40,6 +40,8 @@ object NativeBridge {
     /** Panic: close every open volume at once. Returns how many were open. */
     external fun closeAllVolumes(): Int
     external fun flushVolume(handle: Long)
+    /** Clear a stalled USB endpoint in both the drive and the phone. 0 or a negative errno. */
+    external fun usbClearHalt(fd: Int, endpoint: Int): Int
     external fun volumeSize(handle: Long): Long
     external fun listRoot(handle: Long): Array<String>
     external fun listDir(handle: Long, path: String, offset: Int): Array<String>

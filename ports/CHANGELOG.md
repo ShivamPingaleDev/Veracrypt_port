@@ -15,7 +15,10 @@ Release notes by version. The git commit list from Veracrypt_port is in [HISTORY
 - Android: native libraries load on phones with 16 KB memory pages.
 - Full format uses every core for slow ciphers and one for AES, which was fastest on a Pixel 10a.
 - iPhone: a copy signed in Xcode asks for Apple memory tagging in soft mode (iPhone 17 / A19 and later). **Not tested on real hardware: the developer has none.** The unsigned IPA does not have it.
+- Android USB sticks: a failed flush is no longer reported as saved, a stick whose card was changed is closed before anything reaches the new card, writes a stick loses in a reset or power blip are written again, padding is not accepted as data, short glitches are retried, and a write-protected stick says so. Tested on simulated sticks only.
+- iPhone: a save counts only when the drive confirms the flush, and the check after it no longer reads bytes the app itself had just left in memory.
 - Fingerprint and face unlock are shelved. They were already off in every build; the code is removed and old saved keys are still erased.
+- Tests: 48,000 random operations on simulated failing USB sticks, with the results saved. The Android unit tests now run on GitHub too.
 - Tests: every cipher goes through every header change, and a header change is killed at each write step.
 
 ## 0.3.17
