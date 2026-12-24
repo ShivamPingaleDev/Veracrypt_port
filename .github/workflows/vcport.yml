@@ -117,6 +117,9 @@ jobs:
         run: |
           cd ports/tests
           python3 run_verbose.py test_phases.Phase8CiTests test_quality.PimAndSessionContractTests -v
+      - name: Android unit tests
+        working-directory: ports/android
+        run: ./gradlew :app:testFossDebugUnitTest --no-daemon
       - name: Build production and debug APKs
         working-directory: ports/android
         run: ./gradlew :app:assembleFossRelease :app:assembleFossDebug :app:assembleGithubRelease --no-daemon

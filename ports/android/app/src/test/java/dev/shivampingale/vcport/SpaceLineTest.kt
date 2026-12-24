@@ -11,7 +11,7 @@ class SpaceLineTest {
     @Test
     fun roundsDownSoItNeverPromisesRoomThatIsNotThere() {
         assertEquals("1.99 GiB free of 2.00 GiB", SizeUnits.spaceLine(2 * gib - 1, 2 * gib))
-        assertEquals("1.05 GiB free of 64.00 GiB", SizeUnits.spaceLine(gib + gib / 20, 64 * gib))
+        assertEquals("1.05 GiB free of 64.00 GiB", SizeUnits.spaceLine(gib + gib / 20 + 1, 64 * gib))
         assertEquals("1023 MiB free of 1.00 GiB", SizeUnits.spaceLine(gib - 1, gib))
         assertEquals("9 MiB free of 10 MiB", SizeUnits.spaceLine(10 * mib - 1, 10 * mib))
     }

@@ -8,7 +8,7 @@ final class SpaceLineTests: XCTestCase {
 
     func testRoundsDownSoItNeverPromisesRoomThatIsNotThere() {
         XCTAssertEqual(SizeUnit.spaceLine(free: 2 * gib - 1, total: 2 * gib), "1.99 GiB free of 2.00 GiB")
-        XCTAssertEqual(SizeUnit.spaceLine(free: gib + gib / 20, total: 64 * gib), "1.05 GiB free of 64.00 GiB")
+        XCTAssertEqual(SizeUnit.spaceLine(free: gib + gib / 20 + 1, total: 64 * gib), "1.05 GiB free of 64.00 GiB")
         XCTAssertEqual(SizeUnit.spaceLine(free: gib - 1, total: gib), "1023 MiB free of 1.00 GiB")
         XCTAssertEqual(SizeUnit.spaceLine(free: 10 * mib - 1, total: 10 * mib), "9 MiB free of 10 MiB")
     }

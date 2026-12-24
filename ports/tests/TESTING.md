@@ -24,6 +24,7 @@ python3 ports/tests/test_quality.py
 ```
 ports/scripts/test_report.py                 # native + host
 ports/scripts/test_report.py sanitized       # native under ASan + UBSan
+ports/scripts/test_report.py unit            # Kotlin unit tests, no phone
 ports/scripts/test_report.py ios             # simulator walk (Mac)
 ports/scripts/test_report.py android         # the one attached phone or emulator
 ```

@@ -3,6 +3,7 @@
 
     ports/scripts/test_report.py                      # native + host
     ports/scripts/test_report.py native sanitized host
+    ports/scripts/test_report.py unit                 # Kotlin unit tests, no phone
     ports/scripts/test_report.py android              # phone or emulator
     ports/scripts/test_report.py android --class dev.shivampingale.vcport.InPlaceOpenTest
     ports/scripts/test_report.py ios --only VCPortTests/InPlaceOpenTests
@@ -320,6 +321,31 @@ def host(run: Runner, args: argparse.Namespace) -> list[Suite]:
         return list(pool.map(one, modules))
 
 
+def fresh_junit(folder: Path, began: float) -> list[Check]:
+    """Checks from the result files this run wrote. An old file is not a result."""
+    checks: list[Check] = []
+    for xml in sorted(folder.rglob("TEST-*.xml")) if folder.is_dir() else ():
+        if xml.stat().st_mtime >= began - 1:
+            try:
+                checks += parse_junit(xml)
+            except ET.ParseError:
+                checks.append(Check(xml.name, "readable result file", "fail"))
+    return checks
+
+
+GRADLE = '. "$1/scripts/android-dev.sh"; vcport_resolve_java; vcport_android_sdk; cd "$1/android"; shift; exec ./gradlew "$@" --no-daemon'
+
+
+def unit(run: Runner, args: argparse.Namespace) -> list[Suite]:
+    """Kotlin unit tests. They run on this computer, without a phone."""
+    began = time.time()
+    code, _, took = run.run(
+        "android-unit", ["sh", "-ec", GRADLE, "sh", str(PORTS), ":app:testFossDebugUnitTest", "--rerun-tasks"], PORTS, 1800)
+    suite = Suite("android unit tests", seconds=took)
+    suite.checks = fresh_junit(PORTS / "android/app/build/test-results/testFossDebugUnitTest", began)
+    return [judge(suite, code)]
+
+
 def adb_path() -> str:
     home = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or str(Path.home() / "Library/Android/sdk")
     found = Path(home) / "platform-tools/adb"
@@ -406,19 +432,12 @@ def android(run: Runner, args: argparse.Namespace) -> list[Suite]:
         label = "android-" + name.rsplit(".", 1)[-1]
         code, _, suite.seconds = run.run(
             label,
-            ["sh", "-ec", '. "$1/scripts/android-dev.sh"; vcport_resolve_java; vcport_android_sdk; cd "$1/android"; '
-                          'exec ./gradlew :app:connectedFossDebugAndroidTest --no-daemon '
-                          '"-Pandroid.testInstrumentationRunnerArguments.class=$2"', "sh", str(PORTS), name],
+            ["sh", "-ec", GRADLE, "sh", str(PORTS), ":app:connectedFossDebugAndroidTest",
+             f"-Pandroid.testInstrumentationRunnerArguments.class={name}"],
             PORTS, args.limit, {"ANDROID_SERIAL": phone.serial})
         done.set()
         watcher.join()
-        # Only files this run wrote. An old report is not a result.
-        for xml in results.rglob("TEST-*.xml") if results.is_dir() else ():
-            if xml.stat().st_mtime >= began - 1:
-                try:
-                    suite.checks += parse_junit(xml)
-                except ET.ParseError:
-                    suite.checks.append(Check(xml.name, "readable result file", "fail"))
+        suite.checks = fresh_junit(results, began)
         for line in subprocess.run(
             [phone.adb, "-s", phone.serial, "logcat", "-d", "-T", phone_began, "-v", "raw", "-s", "VcPortData:I"],
             capture_output=True, text=True, timeout=60, check=False,
@@ -449,7 +468,7 @@ def ios(run: Runner, args: argparse.Namespace) -> list[Suite]:
     return [judge(suite, code)]
 
 
-KINDS = {"native": native, "sanitized": sanitized, "host": host, "android": android, "ios": ios}
+KINDS = {"native": native, "sanitized": sanitized, "host": host, "unit": unit, "android": android, "ios": ios}
 
 
 # ---- writing ----
@@ -524,7 +543,7 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["--unittest"] and len(argv) == 3:
         return run_unittest(argv[1], argv[2])
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("kinds", nargs="*", metavar="kind", help="native, sanitized, host, android, ios")
+    p.add_argument("kinds", nargs="*", metavar="kind", help="native, sanitized, host, unit, android, ios")
     p.add_argument("--out", help="folder for the results, must not exist")
     p.add_argument("--build", help="native build folder to reuse")
     p.add_argument("--san-build", help="sanitized build folder to reuse")
