@@ -14,9 +14,8 @@ fi
 PKG=dev.shivampingale.vcport
 ANDROID_CROSS="/sdcard/Download/vcport-cross"
 ANDROID_APP_CROSS="/sdcard/Android/data/$PKG/files/cross"
-JAVA_HOME="${JAVA_HOME:-/Users/smp/.jdks/jdk-17.0.20+8/Contents/Home}"
-export JAVA_HOME
-export PATH="$JAVA_HOME/bin:${PATH:-}"
+. "$ROOT/ports/scripts/android-dev.sh"
+vcport_resolve_java || true
 
 mkdir -p "$STAGE"
 have_android() {
