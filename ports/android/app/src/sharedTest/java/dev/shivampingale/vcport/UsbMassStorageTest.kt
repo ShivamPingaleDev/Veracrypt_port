@@ -455,7 +455,7 @@ class UsbMassStorageTest {
     @Test
     fun transportErrorRunsResetRecoveryAndIsRetried() {
         val stick = FakeStick()
-        val dev = UsbMassStorage(stick, "r")
+        val dev = openUsed(stick, "r")
         val data = Random(1).nextBytes(4096)
         dev.write(0, data)
         stick.failNextDataIn = true
@@ -482,7 +482,7 @@ class UsbMassStorageTest {
     fun failedCacheFlushIsNotSuccess() {
         val stick = FakeStick()
         stick.volatileCache = true
-        val dev = UsbMassStorage(stick, "f")
+        val dev = openUsed(stick, "f")
         val data = Random(2).nextBytes(4096)
         dev.write(0, data)
         stick.syncFailures = 100
@@ -497,7 +497,7 @@ class UsbMassStorageTest {
     fun flushErrorReportedOnceDoesNotHideLostWrites() {
         val stick = FakeStick()
         stick.volatileCache = true
-        val dev = UsbMassStorage(stick, "f1")
+        val dev = openUsed(stick, "f1")
         val data = Random(2).nextBytes(4096)
         dev.write(0, data)
         stick.syncFailures = 1
@@ -510,7 +510,7 @@ class UsbMassStorageTest {
         for (blip in listOf(false, true)) for (nextIsFlush in listOf(false, true)) {
             val stick = FakeStick()
             stick.volatileCache = true
-            val dev = UsbMassStorage(stick, "late")
+            val dev = openUsed(stick, "late")
             val data = Random(3).nextBytes(8192)
             dev.write(4096, data)
             if (blip) stick.powerBlip() else stick.lateWriteError()
@@ -526,7 +526,7 @@ class UsbMassStorageTest {
             val stick = FakeStick()
             stick.volatileCache = true
             stick.syncSense = Triple(key, 0, 0)
-            val dev = UsbMassStorage(stick, "abort")
+            val dev = openUsed(stick, "abort")
             val data = Random(3).nextBytes(4096)
             dev.write(0, data)
             stick.syncFailures = 1
@@ -600,7 +600,7 @@ class UsbMassStorageTest {
     fun writesLostInAResetAreWrittenAgain() {
         val stick = FakeStick()
         stick.volatileCache = true
-        val dev = UsbMassStorage(stick, "cache")
+        val dev = openUsed(stick, "cache")
         val first = Random(4).nextBytes(8192)
         val second = Random(5).nextBytes(1000)
         dev.write(0, first)
@@ -659,6 +659,80 @@ class UsbMassStorageTest {
         }
     }
 
+    /**
+     * Opens a stick that has something on it and reads that, as the app does
+     * with the partition table and volume header before it writes.
+     */
+    private fun openUsed(stick: FakeStick, name: String): UsbMassStorage {
+        val last = (stick.blockCount - 1) * stick.blockSize
+        stick.preload(last, Random(77).nextBytes(stick.blockSize))
+        return UsbMassStorage(stick, name, sleep = {}).also { it.read(last, ByteArray(stick.blockSize)) }
+    }
+
+    @Test
+    fun ownRewriteOfARememberedBlockIsNotTakenForAnotherCard() {
+        val stick = FakeStick()
+        stick.preload(0, Random(1).nextBytes(2048))
+        val dev = UsbMassStorage(stick, "own", sleep = {})
+        for (block in 0L until 4L) dev.read(block * 512, ByteArray(512))
+        val data = Random(2).nextBytes(512)
+        dev.write(512, data)
+        stick.failNextDataIn = true
+        val back = ByteArray(512)
+        dev.read(512, back)
+        assertArrayEquals(data, back)
+        assertFalse(dev.gone)
+    }
+
+    @Test
+    fun stickThatCannotBeRecognisedGetsNoWritesAfterAReset() {
+        // Blank and never flushed: nothing tells it apart from another blank card.
+        val stick = FakeStick()
+        val dev = UsbMassStorage(stick, "blank", sleep = {})
+        dev.write(0, ByteArray(512) { it.toByte() })
+        val before = stick.writes
+        stick.failNextDataIn = true
+        try {
+            dev.read(4096, ByteArray(512))
+            fail("went on without knowing the card")
+        } catch (_: UsbGoneException) {
+        }
+        assertFalse(dev.flush())
+        assertEquals(before, stick.writes)
+    }
+
+    @Test
+    fun swapAfterRewritingTheSameBlockIsStillSeen() {
+        // A directory block is written, flushed and written again: the block the
+        // drive was recognised by is then no longer known to be stored.
+        for (readFirst in listOf(false, true)) {
+            val stick = FakeStick()
+            stick.preload(0, Random(1).nextBytes(8192))
+            val dev = UsbMassStorage(stick, "rewrite", sleep = {})
+            if (readFirst) dev.read(0, ByteArray(512))
+            for (round in 0 until 6) {
+                dev.write(65_536, Random(10 + round).nextBytes(512))
+                if (round < 5) assertTrue(dev.flush())
+            }
+            val before = stick.writes
+            stick.swapCard()
+            val other = Random(3).nextBytes(8192)
+            stick.preload(0, other)
+            stick.statusFault = FakeStick.StatusFault.CUT_SHORT
+            for (attempt in 0 until 2) {
+                try {
+                    dev.read(0, ByteArray(512))
+                    fail("the new card was accepted, readFirst=$readFirst")
+                } catch (_: UsbGoneException) {
+                }
+            }
+            assertFalse(dev.flush())
+            assertEquals("readFirst=$readFirst", before, stick.writes)
+            assertArrayEquals(other, stick.stored(0, 8192))
+            assertArrayEquals(ByteArray(512), stick.stored(65_536, 512))
+        }
+    }
+
     @Test
     fun otherSizeAfterAResetMeansAnotherCard() {
         // This reader never reports the change. Only the size gives it away.
@@ -680,7 +754,7 @@ class UsbMassStorageTest {
     fun replayThatDoesNotStickIsAnError() {
         val stick = FakeStick()
         stick.volatileCache = true
-        val dev = UsbMassStorage(stick, "norep", sleep = {})
+        val dev = openUsed(stick, "norep")
         val data = ByteArray(512) { 7 }
         dev.write(0, data)
         stick.dropWrites = true
@@ -700,7 +774,7 @@ class UsbMassStorageTest {
     fun reasonThatFailsToArriveIsAskedForAgain() {
         val stick = FakeStick()
         stick.volatileCache = true
-        val dev = UsbMassStorage(stick, "again", sleep = {})
+        val dev = openUsed(stick, "again")
         val data = ByteArray(512) { 7 }
         dev.write(0, data)
         stick.powerBlip()
@@ -762,7 +836,7 @@ class UsbMassStorageTest {
         val stick = FakeStick()
         stick.volatileCache = true
         stick.clearHaltRefused = true
-        val dev = UsbMassStorage(stick, "noclear", sleep = {})
+        val dev = openUsed(stick, "noclear")
         val data = Random(9).nextBytes(4096)
         dev.write(0, data)
         stick.stallStatusOnce = true
