@@ -776,6 +776,21 @@ Java_dev_shivampingale_vcport_NativeBridge_volumeInfo(JNIEnv *env, jobject, jlon
 	return jni_new_string(env, buf);
 }
 
+/* [free, total] in bytes, or null when the filesystem cannot be counted. */
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_dev_shivampingale_vcport_NativeBridge_volumeSpace(JNIEnv *env, jobject, jlong handle)
+{
+	uint64_t total = 0, avail = 0;
+	if (!jni_live_handle(handle) || vc_space((VcVolume *) handle, &total, &avail) != VC_OK)
+		return nullptr;
+	jlongArray out = env->NewLongArray(2);
+	if (!out)
+		return nullptr;
+	const jlong v[2] = { (jlong) avail, (jlong) total };
+	env->SetLongArrayRegion(out, 0, 2, v);
+	return out;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_dev_shivampingale_vcport_NativeBridge_protectionTriggered(JNIEnv *, jobject, jlong handle)
 {

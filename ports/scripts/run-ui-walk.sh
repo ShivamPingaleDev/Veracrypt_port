@@ -63,6 +63,9 @@ fi
 if [ -f "$PORTS/ios/VCPortTests/PimTests.swift" ]; then
 	ios_only="$ios_only -only-testing:VCPortTests/PimTests"
 fi
+if [ -f "$PORTS/ios/VCPortTests/SpaceLineTests.swift" ]; then
+	ios_only="$ios_only -only-testing:VCPortTests/SpaceLineTests"
+fi
 
 pick_ios_udid() {
 	xcrun simctl list devices available 2>/dev/null | awk '

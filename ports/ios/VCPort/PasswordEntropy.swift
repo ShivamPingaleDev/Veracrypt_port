@@ -76,6 +76,22 @@ enum SizeUnit: String, CaseIterable, Identifiable {
         return "\(k) KiB"
     }
 
+    /// "1.99 GiB free of 2.00 GiB". Free space is rounded down, so it never
+    /// promises room that is not there.
+    static func spaceLine(free: UInt64, total: UInt64) -> String {
+        "\(roundedDown(free)) free of \(roundedDown(total))"
+    }
+
+    private static func roundedDown(_ bytes: UInt64) -> String {
+        if bytes >= gib.factor {
+            let whole = bytes / gib.factor
+            let part = (bytes % gib.factor) * 100 / gib.factor
+            return "\(whole).\(part < 10 ? "0" : "")\(part) GiB"
+        }
+        if bytes >= mib.factor { return "\(bytes / mib.factor) MiB" }
+        return "\(bytes / kib.factor) KiB"
+    }
+
     /// Whole number + unit for the Create size field. Rounds up to fit.
     static func fit(_ bytes: UInt64) -> (UInt64, SizeUnit) {
         let n = min(max(bytes, minVolume), maxVolume)

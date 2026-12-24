@@ -4,6 +4,9 @@ Release notes by version. The git commit list from Veracrypt_port is in [HISTORY
 
 ## Unreleased
 
+- The Mounted tab shows the free space inside the open container, counted from its own FAT or exFAT bitmap.
+- An NTFS or ext container is named as unsupported instead of looking like a damaged FAT folder.
+- A FAT filesystem smaller than its container (after Volume Expander on a computer) is never written past its own last cluster.
 - Android: links and shares from other apps can no longer make VC Port open its own private files.
 - Android: native libraries load on phones with 16 KB memory pages.
 - Full format uses every core for slow ciphers and one for AES, which was fastest on a Pixel 10a.

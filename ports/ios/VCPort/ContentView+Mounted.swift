@@ -19,6 +19,10 @@ extension ContentView {
                         .foregroundStyle(.red)
                         .portTag("read_only_banner")
                 }
+                if mountedVolumes.indices.contains(activeMountIndex), !mountedVolumes[activeMountIndex].space.isEmpty {
+                    Text(mountedVolumes[activeMountIndex].space)
+                        .portTag("free_space")
+                }
                 if mountedVolumes.indices.contains(activeMountIndex), mountedVolumes[activeMountIndex].unsaved {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(mountedVolumes[activeMountIndex].unsavedNote.isEmpty

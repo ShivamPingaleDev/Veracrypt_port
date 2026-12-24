@@ -96,6 +96,8 @@ object NativeBridge {
     ): Int
     external fun generateKeyfile(path: String, size: Int): Int
     external fun volumeInfo(handle: Long): String?
+    /** [free, total] bytes of the filesystem inside the volume, or null when it cannot be counted. */
+    external fun volumeSpace(handle: Long): LongArray?
     external fun protectionTriggered(handle: Long): Boolean
     external fun benchmark(): String?
     external fun testVectors(): Int

@@ -17,6 +17,8 @@ struct MountedVolume: Identifiable {
     var entries: [VaultEntry]
     var truncated: Bool
     var readOnly: Bool = false
+    /// Free space line for the Mounted tab. Empty when it could not be counted.
+    var space: String = ""
     /// The file picked in Files (USB drive, iCloud, On My iPhone) that this
     /// cache copy saves back to. Nil for app-owned files.
     var picked: PickedContainer? = nil
@@ -995,6 +997,7 @@ struct ContentView: View {
                             entries: files,
                             truncated: truncated,
                             readOnly: readOnly,
+                            space: spaceLine(handle),
                             picked: picked
                         )
                     )
@@ -1398,6 +1401,7 @@ struct ContentView: View {
             if let i = mountedVolumes.firstIndex(where: { $0.id == dest.id }) {
                 mountedVolumes[i].entries = files
                 mountedVolumes[i].truncated = truncated
+                mountedVolumes[i].space = spaceLine(dest.handle)
             }
         }
     }
@@ -2109,8 +2113,15 @@ struct ContentView: View {
         }
     }
 
+    func spaceLine(_ handle: OpaquePointer) -> String {
+        VcMobileBridge.space(handle).map { SizeUnit.spaceLine(free: $0.free, total: $0.total) } ?? ""
+    }
+
     func reloadDir(append: Bool = false, quiet: Bool = false) {
         guard let handle = volumeHandle else { return }
+        if let i = mountedVolumes.firstIndex(where: { $0.handle == handle }) {
+            mountedVolumes[i].space = spaceLine(handle)
+        }
         if !append {
             hashResult = ""
         }
@@ -2203,7 +2214,7 @@ struct ContentView: View {
 
     func listErrorMessage(_ code: Int32) -> String {
         switch code {
-        case -6: return coded(code, "Opened the volume, but the filesystem is NTFS or otherwise unsupported. FAT and exFAT work here.")
+        case -6: return coded(code, "This container uses NTFS, ext, or another filesystem VC Port does not open. It is not damaged. FAT and exFAT work here.")
         case -4: return coded(code, "Could not list that folder path.")
         case -5: return coded(code, "Not enough memory to list the folder.")
         case -1: return coded(code, "Could not read the folder from the volume.")

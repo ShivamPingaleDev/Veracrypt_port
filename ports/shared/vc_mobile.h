@@ -167,6 +167,11 @@ int vc_mkdir (VcVolume *volume, const char *parent_dir, const char *name);
 int vc_rmdir (VcVolume *volume, const char *path);
 int vc_rename (VcVolume *volume, const char *path, const char *new_name);
 int vc_wipe_free_space (VcVolume *volume);
+/* Size of the filesystem's file area and how much of it is unused, counted
+ * from the FAT or the exFAT bitmap, not the container's length. An outer
+ * volume counts the hidden volume's area as free: its filesystem does not
+ * know about it, and neither may the answer. Kept until the next write. */
+int vc_space (VcVolume *volume, uint64_t *total_bytes, uint64_t *free_bytes);
 
 int vc_wrap_file (const char *src_path, const char *dest_path,
 	const char *password, size_t password_len, const char *original_name);

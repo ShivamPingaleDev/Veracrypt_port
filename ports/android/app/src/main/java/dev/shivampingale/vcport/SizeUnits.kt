@@ -55,6 +55,18 @@ object SizeUnits {
         return "$k KiB"
     }
 
+    /** "1.99 GiB free of 2.00 GiB". Free space is rounded down, so it never promises room that is not there. */
+    fun spaceLine(free: Long, total: Long): String = "${roundedDown(free)} free of ${roundedDown(total)}"
+
+    private fun roundedDown(bytes: Long): String = when {
+        bytes >= SizeUnit.GiB.factor -> {
+            val part = (bytes % SizeUnit.GiB.factor) * 100 / SizeUnit.GiB.factor
+            "${bytes / SizeUnit.GiB.factor}.${part.toString().padStart(2, '0')} GiB"
+        }
+        bytes >= SizeUnit.MiB.factor -> "${bytes / SizeUnit.MiB.factor} MiB"
+        else -> "${bytes / SizeUnit.KiB.factor} KiB"
+    }
+
     /** Whole number + unit for the Create size field. Rounds up to fit. */
     fun fit(bytes: Long): Pair<Long, SizeUnit> {
         val n = bytes.coerceIn(MIN_VOLUME, MAX_VOLUME)

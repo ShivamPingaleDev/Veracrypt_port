@@ -112,7 +112,9 @@ data class MountedVolume(
     val dirPath: String = "",
     val entries: List<VaultEntry> = emptyList(),
     val truncated: Boolean = false,
-    val readOnly: Boolean = false
+    val readOnly: Boolean = false,
+    /** Free space line for the Mounted tab. Empty when it could not be counted. */
+    val space: String = ""
 )
 
 internal enum class SaveBack { SAVED, MISSING, CHANGED, FAILED }
@@ -3226,6 +3228,7 @@ class MainActivity : AppCompatActivity() {
                 val truncated = parsed.any { it.name == "!truncated!" }
                 val files = parsed.filter { it.name != "!error!" && it.name != "!truncated!" }
                 val volumeBytes = NativeBridge.volumeSize(result)
+                val space = spaceLine(result)
                 runOnUiThread {
                     try {
                     endWork()
@@ -3248,7 +3251,8 @@ class MainActivity : AppCompatActivity() {
                             dirPath = "",
                             entries = files,
                             truncated = truncated,
-                            readOnly = readOnly
+                            readOnly = readOnly,
+                            space = space
                         )
                         mountedVolumesState.value = next
                         refreshDocumentRoots()
@@ -3515,6 +3519,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Free space inside the volume. Call off the main thread: the first count reads the whole FAT. */
+    private fun spaceLine(handle: Long): String =
+        NativeBridge.volumeSpace(handle)?.let { SizeUnits.spaceLine(it[0], it[1]) } ?: ""
+
     internal fun loadDir(
         handle: Long,
         path: String,
@@ -3531,8 +3539,12 @@ class MainActivity : AppCompatActivity() {
                 val offset = if (append) entriesState.value.size else 0
                 val listed = NativeBridge.listDir(handle, if (path.isEmpty()) "/" else path, offset)
                 val parsed = listed.mapNotNull { parseEntry(it) }
+                val space = spaceLine(handle)
                 runOnUiThread {
                     endWork()
+                    mountedVolumesState.value = mountedVolumesState.value.map {
+                        if (it.handle == handle) it.copy(space = space) else it
+                    }
                     if (parsed.size == 1 && parsed[0].name == "!error!") {
                         onStatus(listErrorMessage(parsed[0].size.toInt()))
                         return@runOnUiThread
@@ -3597,7 +3609,7 @@ class MainActivity : AppCompatActivity() {
 
     internal fun listErrorMessage(code: Int): String {
         return when (code) {
-            -6 -> coded(code, "Opened the volume, but the filesystem is NTFS or otherwise unsupported. FAT and exFAT work here.")
+            -6 -> coded(code, "This container uses NTFS, ext, or another filesystem VC Port does not open. It is not damaged. FAT and exFAT work here.")
             -4 -> coded(code, "Could not list that folder path.")
             -5 -> coded(code, "Not enough memory to list the folder.")
             -1 -> coded(code, "Could not read the folder from the volume.")
@@ -4365,11 +4377,12 @@ class MainActivity : AppCompatActivity() {
                 val parsed = listed.mapNotNull { parseEntry(it) }
                 val truncated = parsed.any { it.name == "!truncated!" }
                 val files = parsed.filter { it.name != "!error!" && it.name != "!truncated!" }
+                val space = spaceLine(handle)
                 runOnUiThread {
                     val list = mountedVolumesState.value.toMutableList()
                     val i = list.indexOfFirst { it.handle == handle }
                     if (i >= 0) {
-                        list[i] = list[i].copy(entries = files, truncated = truncated)
+                        list[i] = list[i].copy(entries = files, truncated = truncated, space = space)
                         mountedVolumesState.value = list
                     }
                 }
