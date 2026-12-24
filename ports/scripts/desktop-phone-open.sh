@@ -20,9 +20,8 @@ if [ -z "$VC" ] && [ -x /usr/local/bin/veracrypt ]; then
 fi
 PKG=dev.shivampingale.vcport
 ANDROID_DESKTOP="/sdcard/Download/vcport-desktop"
-JAVA_HOME="${JAVA_HOME:-/Users/smp/.jdks/jdk-17.0.20+8/Contents/Home}"
-export JAVA_HOME
-export PATH="$JAVA_HOME/bin:${PATH:-}"
+. "$ROOT/ports/scripts/android-dev.sh"
+vcport_resolve_java || true
 mkdir -p "$STAGE"
 
 if [ -d "$ROOT/src/Volume" ]; then
