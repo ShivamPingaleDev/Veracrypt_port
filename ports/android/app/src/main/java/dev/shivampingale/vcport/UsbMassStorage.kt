@@ -115,6 +115,11 @@ class UsbMassStorage(
     var gone = false
         private set
 
+    /** Why the drive was given up, when it was not simply unplugged. */
+    @Volatile
+    var goneReason: String? = null
+        private set
+
     @Volatile
     private var closed = false
 
@@ -135,11 +140,16 @@ class UsbMassStorage(
     private var syncSupported = true
 
     /**
-     * One block known to be stored, to recognise this medium after a reset. A
-     * drive reports a card change once; if a glitch swallows that report, only
-     * the contents can tell. Volume data is ciphertext, so no two cards share it.
+     * A few blocks known to be stored, by LBA, to recognise this medium after a
+     * reset. A drive reports a card change once; if a glitch swallows that
+     * report, only the contents can tell. Volume data is ciphertext, so no two
+     * cards share it. A write to one of these blocks drops it, so there are
+     * several, and without any a replay is refused.
      */
-    private var landmark: Pair<Long, ByteArray>? = null
+    private val landmarks = HashMap<Long, ByteArray>()
+
+    /** A write failed since the last flush: its data may sit in the drive's cache, readable but not stored. */
+    private var strayWrite = false
 
     /** The drive puts nonsense in the CSW residue, seen on READ CAPACITY(10), whose length is fixed. */
     private var ignoreResidue = false
@@ -253,8 +263,10 @@ class UsbMassStorage(
         for (attempt in 0 until 2) {
             try {
                 command(cdb10(OP_SYNCHRONIZE_CACHE_10, 0L, 0), 0, null)
-                unflushed.lastOrNull()?.let { remember(it.lba + it.blocks - 1, it.data, it.data.size - blockSize) }
+                val newest = unflushed.lastOrNull()
                 unflushed.clear()
+                strayWrite = false
+                newest?.let { remember(it) }
                 unflushedBytes = 0
                 return
             } catch (e: UsbRefusedException) {
@@ -304,16 +316,25 @@ class UsbMassStorage(
     private fun readBlocks(lba: Long, blocks: Int, dst: ByteArray, dstOff: Int) {
         val n = blocks * blockSize
         val data = command(rwCdb(read = true, lba = lba, blocks = blocks), n, null)
-        if (landmark == null && unflushed.none { lba < it.lba + it.blocks && it.lba < lba + blocks }) {
-            for (i in 0 until blocks) if (landmark == null) remember(lba + i, data, i * blockSize)
-        }
+        if (landmarks.size < MAX_LANDMARKS && !strayWrite) remember(Written(lba, blocks, data))
         System.arraycopy(data, 0, dst, dstOff, n)
     }
 
-    /** Blocks of one repeated byte are skipped: blank areas look the same on every card. */
-    private fun remember(lba: Long, data: ByteArray, off: Int) {
-        val block = data.copyOfRange(off, off + blockSize)
-        if (block.any { it != block[0] }) landmark = lba to block
+    /**
+     * Keeps one block of a run the drive has stored. Blocks still waiting for a
+     * flush are skipped, and so are blocks of one repeated byte: blank areas
+     * look the same on every card.
+     */
+    private fun remember(run: Written) {
+        if (landmarks.size >= MAX_LANDMARKS) return
+        for (i in 0 until run.blocks) {
+            val lba = run.lba + i
+            if (lba in landmarks || unflushed.any { lba in it.lba until it.lba + it.blocks }) continue
+            val block = run.data.copyOfRange(i * blockSize, (i + 1) * blockSize)
+            if (block.all { it == block[0] }) continue
+            landmarks[lba] = block
+            return
+        }
     }
 
     private fun writeBlocks(lba: Long, blocks: Int, src: ByteArray, srcOff: Int) {
@@ -321,11 +342,20 @@ class UsbMassStorage(
         if (unflushedBytes + n > MAX_UNFLUSHED) {
             if (syncSupported) syncCache()
             // No flush command: the newest writes are the ones a reset can still lose.
-            while (unflushedBytes + n > MAX_UNFLUSHED) unflushedBytes -= unflushed.removeFirst().data.size
+            while (unflushedBytes + n > MAX_UNFLUSHED) {
+                val oldest = unflushed.removeFirst()
+                unflushedBytes -= oldest.data.size
+                remember(oldest)
+            }
         }
         val data = src.copyOfRange(srcOff, srcOff + n)
-        landmark?.let { if (it.first in lba until lba + blocks) landmark = null }
-        command(rwCdb(read = false, lba = lba, blocks = blocks), 0, data)
+        landmarks.keys.removeAll { it in lba until lba + blocks }
+        try {
+            command(rwCdb(read = false, lba = lba, blocks = blocks), 0, data)
+        } catch (e: IOException) {
+            strayWrite = true
+            throw e
+        }
         // Kept before the read-back: that read can itself need a reset.
         unflushed.addLast(Written(lba, blocks, data))
         unflushedBytes += n
@@ -426,6 +456,8 @@ class UsbMassStorage(
             }
         } catch (e: UsbRefusedException) {
             throw e
+        } catch (e: UsbGoneException) {
+            throw e
         } catch (e: ShortTransfer) {
             throw e
         } catch (e: IOException) {
@@ -473,8 +505,9 @@ class UsbMassStorage(
             else -> UsbRefusedException(0, 0, 0)
         }
         if (opened) {
-            // Still no reason: do not guess that the card is the same one.
-            if (asked == 2 && e.key == UsbRefusedException.KEY_NONE) {
+            // Still no reason, and it may have been a card change. The replay
+            // compares the contents first; without any to compare, stop here.
+            if (asked == 2 && e.key == UsbRefusedException.KEY_NONE && landmarks.isEmpty()) {
                 mediaLost("USB drive refused a command and could not say why")
             }
             val changed = e.key == UsbRefusedException.KEY_UNIT_ATTENTION &&
@@ -495,6 +528,7 @@ class UsbMassStorage(
     }
 
     private fun mediaLost(why: String = "USB card or disk was changed or taken out"): Nothing {
+        goneReason = why
         gone = true
         onMediaLost()
         throw UsbGoneException(why)
@@ -516,7 +550,10 @@ class UsbMassStorage(
             }
         }
         if (!exchange(cdb10(OP_READ_CAPACITY_10, 0L, 0), 8, null).contentEquals(capacity10)) mediaLost()
-        landmark?.let { (lba, want) ->
+        if (unflushed.isNotEmpty() && landmarks.isEmpty()) {
+            mediaLost("USB drive was reset and cannot be recognised as the same one")
+        }
+        for ((lba, want) in landmarks) {
             if (!exchange(rwCdb(read = true, lba = lba, blocks = 1), blockSize, null).contentEquals(want)) mediaLost()
         }
         for (w in unflushed) {
@@ -655,6 +692,8 @@ class UsbMassStorage(
 
         /** Acknowledged writes kept for a replay. When full, the drive's cache is flushed. */
         const val MAX_UNFLUSHED = 4 * 1024 * 1024
+
+        private const val MAX_LANDMARKS = 4
 
         private val NO_DATA = ByteArray(0)
         private const val CSW_LEN = 13

@@ -35,6 +35,7 @@ class UsbFaultSoakTest {
         var bytes = 0L
         val faults = TreeMap<String, Int>()
         var swapped = false
+        var closedEarly: String? = null
         var problem: String? = null
     }
 
@@ -93,6 +94,7 @@ class UsbFaultSoakTest {
         }
 
         for (op in 0 until OPS) {
+            if (dev.gone) break
             if (r.nextInt(100) < 25) inject(stick, r, run)
             if (r.nextInt(100) < 5) stick.storeCache()
             val at = r.nextInt(disk.size - 1)
@@ -135,6 +137,7 @@ class UsbFaultSoakTest {
             if (run.problem != null) break
         }
 
+        if (dev.gone) run.closedEarly = dev.goneReason
         if (run.problem == null && seed % 2 == 0) {
             run.swapped = true
             stick.failDataIn = 0
@@ -179,6 +182,7 @@ class UsbFaultSoakTest {
             "usb_resets" to runs.sumOf { it.resets.toLong() },
             "successful_flushes_checked" to runs.sumOf { it.flushesOk.toLong() },
             "card_swaps" to runs.count { it.swapped }.toLong(),
+            "sticks_given_up_without_a_swap" to runs.count { it.closedEarly != null }.toLong(),
             "bytes_moved" to runs.sumOf { it.bytes }
         )
         totals.forEach { (k, n) -> measured(k, n) }
@@ -198,6 +202,8 @@ class UsbFaultSoakTest {
                 totals.forEach { (k, n) -> appendLine("  %-34s %,d".format(k.replace('_', ' '), n)) }
                 appendLine("Faults injected:")
                 faults.forEach { (k, n) -> appendLine("  %-34s %,d".format(k.lowercase().replace('_', ' '), n)) }
+                runs.mapNotNull { it.closedEarly }.groupingBy { it }.eachCount()
+                    .forEach { (why, n) -> appendLine("Given up without a swap, $n times: $why") }
                 bad.forEach { appendLine("FAILED seed ${it.seed} (${it.setup}): ${it.problem}") }
             }
         )
@@ -214,6 +220,9 @@ class UsbFaultSoakTest {
         report(runs, resultsDir, measured)
         val bad = runs.filter { it.problem != null }
         assertTrue(bad.take(5).joinToString("\n") { "seed ${it.seed} (${it.setup}): ${it.problem}" }, bad.isEmpty())
+        // Failing closed is right when the card cannot be recognised, but it must stay rare.
+        val givenUp = runs.count { it.closedEarly != null }
+        assertTrue("$givenUp good sticks given up", givenUp <= SEEDS / 100)
     }
 
     companion object {
